@@ -53,6 +53,30 @@ public:
     }
     std::optional<float> getSequencerAnimatedNormalised(
         const juce::String& parameterId) const noexcept;
+    int getEditorZoomPercent() const noexcept
+    {
+        return editorZoomPercent.load(std::memory_order_relaxed);
+    }
+    void setEditorZoomPercent(int percent) noexcept
+    {
+        editorZoomPercent.store(juce::jlimit(75, 300, percent),
+                                std::memory_order_relaxed);
+    }
+    bool isSequencerColourLocked() const;
+    bool toggleSequencerColourLock();
+    void refreshUserSequences();
+    const juce::Array<juce::File>& getUserSequenceFiles() const noexcept
+    {
+        return userSequenceFiles;
+    }
+    uint32_t getSequenceSelectionRevision() noexcept;
+    int getSelectedWaveform() const noexcept { return selectedWaveform; }
+    juce::String getSelectedUserSequence() const
+    {
+        return selectedUserSequence;
+    }
+    void selectWaveform(int index);
+    bool selectUserSequence(int index);
     bool beginMidiLearn(const juce::String& parameterId) noexcept;
     void cancelMidiLearn() noexcept;
     bool isMidiLearnPending(const juce::String& parameterId) const noexcept;
@@ -251,10 +275,15 @@ private:
     static float processAllpass(float sample, float coefficient,
                                 AllpassState& state) noexcept;
     int findParameterIndex(const juce::String& parameterId) const noexcept;
+    int midiTargetIndexForId(const juce::String& targetId) const noexcept;
+    juce::String midiTargetIdForIndex(int targetIndex) const;
+    void applyMidiLearnValue(int targetIndex, int value);
     void processMidiControllers(const juce::MidiBuffer&) noexcept;
     void handleAsyncUpdate() override;
     void loadMidiMappings();
     void saveMidiMappings();
+    void loadDefaultInterfacePreferences();
+    void applyDefaultSequencerColour();
 
     static float load(const std::atomic<float>*) noexcept;
     static float onePoleCoefficient(float cutoffHz, double sampleRate) noexcept;
@@ -637,12 +666,25 @@ private:
     mutable juce::CriticalSection savedParameterStateLock;
     juce::ValueTree savedParameterState;
     std::atomic<bool> pendingProcessingReset { false };
+    static constexpr int unmappedMidiTarget = -1;
+    static constexpr int waveformMidiTarget = -2;
+    static constexpr int userWaveformMidiTarget = -3;
     std::array<std::atomic<int>, 128> midiCcParameterIndices {};
     std::array<std::atomic<int>, 128> pendingMidiCcValues {};
     std::atomic<int> midiLearnTargetParameterIndex { -1 };
     std::atomic<uint32_t> midiMappingRevision { 0 };
     std::atomic<uint32_t> lastMidiCcToken { 0 };
     std::atomic<bool> midiMappingsDirty { false };
+    std::atomic<int> editorZoomPercent { 100 };
+    std::array<std::atomic<float>, 3> defaultSequencerColour {};
+    std::atomic<bool> hasDefaultSequencerColour { false };
+    mutable std::atomic<bool> colourLockSuppressed { false };
+    juce::Array<juce::File> userSequenceFiles;
+    int selectedWaveform = -1;
+    juce::String selectedUserSequence;
+    juce::uint32 userSequenceRefreshTime = 0;
+    uint32_t sequenceSelectionRevision = 0;
+    std::atomic<bool> resetSequenceSelection { false };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(AfterglowAudioProcessor)
 };

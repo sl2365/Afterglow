@@ -20,6 +20,8 @@ const juce::Colour powerLedColour(0xff82d16a);
 const juce::Colour presetAccentColour(0xff72b9a9);
 constexpr auto presetFileExtension = ".agpreset";
 constexpr auto sequencerTargetDragPrefix = "afterglow-sequencer-target:";
+constexpr auto waveformMidiLearnId = "sequencerWaveformAction";
+constexpr auto userWaveformMidiLearnId = "sequencerUserWaveformAction";
 constexpr int delayModeCount = 21;
 constexpr std::array<const char*, 4> tapTimeParameterIds
 {
@@ -753,17 +755,6 @@ public:
         {
             lastEditedCell = -1;
             editingGateRow = false;
-        }
-
-        void applyWaveform(afterglow::sequencer::Waveform waveform)
-        {
-            const bool isBipolar = polarityMode == 1;
-            const auto values = afterglow::sequencer::makeWaveform(
-                waveform, isBipolar);
-            for (int step = 0; step < afterglow::sequencer::stepCount; ++step)
-                setParameterActualValue(steps[static_cast<size_t>(step)],
-                                        values[static_cast<size_t>(step)]);
-            repaint();
         }
 
         void nudge(int direction)
@@ -1638,6 +1629,24 @@ public:
         for (auto* component : components)
             addAndMakeVisible(component);
 
+        colourLockButton.setName("Colour Lock");
+        colourLockButton.getProperties().set("mixLockIcon", true);
+        colourLockButton.getProperties().set(
+            "activeColour", knobIndicatorColour.toString());
+        colourLockButton.setTooltip(
+            "Save the current HSL colour as default, or unlock to use preset colours.");
+        colourLockButton.setClickingTogglesState(false);
+        colourLockButton.onClick = [this]
+        {
+            const bool saved = processor.toggleSequencerColourLock();
+            colourLockButton.setToggleState(
+                processor.isSequencerColourLocked(),
+                juce::dontSendNotification);
+            if (! saved && showHelp != nullptr)
+                showHelp("COLOUR LOCK | Could not save the default colour.");
+        };
+        addAndMakeVisible(colourLockButton);
+
         hostSync.setButtonText("HOST SYNC");
         enabledButton.setButtonText("ON");
         bipolarButton.setButtonText("UNIPOLAR +");
@@ -1670,6 +1679,8 @@ public:
         {
             component.getProperties().set("midiParameterId", parameterId);
         };
+        midiTarget(waveformBox, waveformMidiLearnId);
+        midiTarget(userSequenceBox, userWaveformMidiLearnId);
         midiTarget(hostSync, "sequencerHostSync");
         midiTarget(enabledButton, "sequencerEnabled");
         midiTarget(rateSlider, "sequencerRate");
@@ -1826,8 +1837,8 @@ public:
         {
             const int selected = waveformBox.getSelectedItemIndex();
             if (selected >= 0)
-                grid.applyWaveform(
-                    static_cast<afterglow::sequencer::Waveform>(selected));
+                processor.selectWaveform(selected);
+            syncSequenceSelectors();
         };
 
         directionBox.addItemList(
@@ -2048,6 +2059,9 @@ public:
         userSequenceBox.setTextWhenNothingSelected("USER");
         userSequenceBox.onChange = [this] { loadSelectedUserSequence(); };
         refreshUserSequences();
+        colourLockButton.setToggleState(
+            processor.isSequencerColourLocked(),
+            juce::dontSendNotification);
         updateAccent();
     }
 
@@ -2139,6 +2153,10 @@ public:
             syncPolarityFromParameters();
         if (! updatingGateModeParameter)
             syncGateModeFromParameter();
+        syncSequenceSelectors();
+        colourLockButton.setToggleState(
+            processor.isSequencerColourLocked(),
+            juce::dontSendNotification);
         grid.repaint();
         targets.repaint();
         updateAnimatedControls();
@@ -2200,6 +2218,7 @@ public:
         colourSlider.setBounds(781, 29, 30, 30);
         saturationSlider.setBounds(819, 29, 30, 30);
         luminanceSlider.setBounds(857, 29, 30, 30);
+        colourLockButton.setBounds(885, 10, 14, 14);
         enabledButton.setBounds(20, 88, 34, 24);
         bipolarButton.setBounds(56, 88, 84, 24);
         attackLabel.setBounds(16, 118, 68, 13);
@@ -2454,6 +2473,9 @@ private:
 
     void updateAccent()
     {
+        colourLockButton.setToggleState(
+            processor.isSequencerColourLocked(),
+            juce::dontSendNotification);
         // Target labels and the three colour controls must remain readable.
         // LUM deliberately affects only the step display.
         accent = juce::Colour::fromHSV(
@@ -2511,63 +2533,53 @@ private:
         update(longGateSlider, "sequencerGateLongLength");
     }
 
+    void syncSequenceSelectors(bool force = false)
+    {
+        const auto revision = processor.getSequenceSelectionRevision();
+        if (! force && sequenceSelectionRevision == revision)
+            return;
+        sequenceSelectionRevision = revision;
+
+        const auto& files = processor.getUserSequenceFiles();
+        if (userSequenceFiles != files)
+        {
+            userSequenceFiles = files;
+            userSequenceBox.clear(juce::dontSendNotification);
+            for (int index = 0; index < userSequenceFiles.size(); ++index)
+                userSequenceBox.addItem(
+                    userSequenceFiles[index].getFileNameWithoutExtension(),
+                    index + 1);
+            userSequenceBox.setTextWhenNothingSelected("USER");
+        }
+
+        const int waveform = processor.getSelectedWaveform();
+        if (waveformBox.getSelectedItemIndex() != waveform)
+            waveformBox.setSelectedItemIndex(
+                waveform, juce::dontSendNotification);
+
+        int selectedUserIndex = -1;
+        const auto selectedPath = processor.getSelectedUserSequence();
+        for (int index = 0; index < userSequenceFiles.size(); ++index)
+            if (userSequenceFiles[index].getFullPathName() == selectedPath)
+            {
+                selectedUserIndex = index;
+                break;
+            }
+        if (userSequenceBox.getSelectedItemIndex() != selectedUserIndex)
+            userSequenceBox.setSelectedItemIndex(
+                selectedUserIndex, juce::dontSendNotification);
+    }
+
     void refreshUserSequences()
     {
-        const auto selectedText = userSequenceBox.getText();
-        userSequenceFiles.clear();
-        const auto directory = AfterglowAudioProcessor::getSequencesDirectory();
-        directory.createDirectory();
-        directory.findChildFiles(userSequenceFiles, juce::File::findFiles,
-                                 false, "*.agseq");
-        std::sort(userSequenceFiles.begin(), userSequenceFiles.end(),
-            [](const juce::File& left, const juce::File& right)
-            {
-                return left.getFileNameWithoutExtension().compareNatural(
-                           right.getFileNameWithoutExtension(), true) < 0;
-            });
-        userSequenceBox.clear(juce::dontSendNotification);
-        for (int index = 0; index < userSequenceFiles.size(); ++index)
-            userSequenceBox.addItem(
-                userSequenceFiles[index].getFileNameWithoutExtension(),
-                index + 1);
-        userSequenceBox.setTextWhenNothingSelected(
-            selectedText.isNotEmpty() ? selectedText : "USER");
+        processor.refreshUserSequences();
+        syncSequenceSelectors(true);
     }
 
     void loadSelectedUserSequence()
     {
-        const int index = userSequenceBox.getSelectedId() - 1;
-        if (! juce::isPositiveAndBelow(index, userSequenceFiles.size()))
-            return;
-        const auto xml = juce::XmlDocument::parse(userSequenceFiles[index]);
-        if (xml == nullptr || ! xml->hasTagName("AfterglowSequence"))
-            return;
-        if (xml->hasAttribute("gateShort"))
-            shortGateSlider.setValue(
-                xml->getDoubleAttribute("gateShort", 0.50),
-                juce::sendNotificationSync);
-        if (xml->hasAttribute("gateLong"))
-            longGateSlider.setValue(
-                xml->getDoubleAttribute("gateLong", 0.90),
-                juce::sendNotificationSync);
-        for (auto* stepElement : xml->getChildWithTagNameIterator("Step"))
-        {
-            const int step = stepElement->getIntAttribute("index", -1);
-            if (! juce::isPositiveAndBelow(step,
-                                           afterglow::sequencer::stepCount))
-                continue;
-            setParameterActualValue(processor.parameters.getParameter(
-                afterglow::sequencer::stepParameterId(step)),
-                static_cast<float>(stepElement->getDoubleAttribute("value", 1.0)));
-            if (stepElement->hasAttribute("gate"))
-                setParameterActualValue(processor.parameters.getParameter(
-                    afterglow::sequencer::gateStepParameterId(step)),
-                    static_cast<float>(stepElement->getDoubleAttribute(
-                        "gate", static_cast<double>(
-                            static_cast<int>(
-                                afterglow::sequencer::GateStepMode::rest)))));
-        }
-        grid.repaint();
+        processor.selectUserSequence(userSequenceBox.getSelectedItemIndex());
+        syncSequenceSelectors(true);
     }
 
     void saveUserSequence()
@@ -2631,6 +2643,7 @@ private:
     juce::ToggleButton animateButton;
     juce::ToggleButton gateModeButton;
     juce::ToggleButton rangeLinkButton;
+    juce::ToggleButton colourLockButton;
     SteppedComboBox waveformBox;
     SteppedComboBox userSequenceBox;
     juce::ComboBox directionBox;
@@ -2670,6 +2683,7 @@ private:
         moveAttachment, colourAttachment, saturationAttachment,
         luminanceAttachment, shortGateAttachment, longGateAttachment;
     juce::Array<juce::File> userSequenceFiles;
+    uint32_t sequenceSelectionRevision = 0;
     std::unique_ptr<juce::FileChooser> sequenceFileChooser;
     juce::Colour accent { 0xff34d6c6 };
     int linkedRangeLength = afterglow::sequencer::stepCount - 1;
@@ -3639,7 +3653,7 @@ AfterglowAudioProcessorEditor::AfterglowAudioProcessorEditor(AfterglowAudioProce
         "Click the Afterglow logo to choose a GUI zoom factor from 75% to 300%");
     logoMenuButton.onClick = [this] { showLogoZoomMenu(); };
     content.addAndMakeVisible(logoMenuButton);
-    versionLabel.setText("v1.91.9", juce::dontSendNotification);
+    versionLabel.setText("v1.92.0", juce::dontSendNotification);
     versionLabel.setJustificationType(juce::Justification::centred);
     versionLabel.setColour(juce::Label::textColourId, knobIndicatorColour);
     versionLabel.setFont(juce::Font(juce::FontOptions(8.5f, juce::Font::bold)));
@@ -4382,7 +4396,7 @@ AfterglowAudioProcessorEditor::AfterglowAudioProcessorEditor(AfterglowAudioProce
                 juce::dontSendNotification);
     };
 
-    information.setText("AFTERGLOW 1.91.9 | Drag a parameter label onto the sequencer target list\nSEQ opens or closes the modulation panel without disturbing the delay layout.", juce::dontSendNotification);
+    information.setText("AFTERGLOW 1.92.0 | Drag a parameter label onto the sequencer target list\nSEQ opens or closes the modulation panel without disturbing the delay layout.", juce::dontSendNotification);
     information.setColour(juce::Label::textColourId, juce::Colours::lightgrey);
     information.setJustificationType(juce::Justification::centredLeft);
     information.setFont(juce::FontOptions(11.5f));
@@ -4540,11 +4554,13 @@ AfterglowAudioProcessorEditor::AfterglowAudioProcessorEditor(AfterglowAudioProce
     updatePresetNavigationDisplay();
     setResizable(true, true);
     updateEditorResizeLimits();
-    setSize(juce::roundToInt(static_cast<float>(designWidth)
-                             * static_cast<float>(storedSettings.scalePercent) * 0.01f),
+    const float scale = static_cast<float>(processor.getEditorZoomPercent())
+                      * 0.01f;
+    setSize(juce::roundToInt(static_cast<float>(designWidth) * scale),
             juce::roundToInt(static_cast<float>(activeDesignHeight())
-                             * static_cast<float>(storedSettings.scalePercent) * 0.01f));
+                             * scale));
     observedEditorWidth = getWidth();
+    zoomTrackingReady = true;
     observedThemeValue = themeDial != nullptr ? themeDial->slider.getValue() : 100.0;
     saveInterfaceSettings();
     startTimerHz(30);
@@ -4553,6 +4569,8 @@ AfterglowAudioProcessorEditor::AfterglowAudioProcessorEditor(AfterglowAudioProce
 AfterglowAudioProcessorEditor::~AfterglowAudioProcessorEditor()
 {
     stopTimer();
+    if (zoomMenuOpen)
+        juce::PopupMenu::dismissAllActiveMenus();
     processor.cancelMidiLearn();
     processor.saveMidiMappingsIfNeeded();
     saveInterfaceSettings();
@@ -4903,6 +4921,12 @@ void AfterglowAudioProcessorEditor::setMidiLearnMode(bool shouldEnable)
 
 void AfterglowAudioProcessorEditor::showLogoZoomMenu()
 {
+    if (zoomMenuOpen)
+    {
+        juce::PopupMenu::dismissAllActiveMenus();
+        return;
+    }
+    zoomMenuOpen = true;
     const int currentPercent = juce::jlimit(
         75, 300, juce::roundToInt(
             100.0f * static_cast<float>(getWidth())
@@ -4917,6 +4941,8 @@ void AfterglowAudioProcessorEditor::showLogoZoomMenu()
     for (const int percent : zoomChoices)
         menu.addItem(percent, juce::String(percent) + "%", true,
                      currentPercent == percent);
+    menu.addSeparator();
+    menu.addItem(1001, "Set as Default");
 
     juce::Component::SafePointer<AfterglowAudioProcessorEditor> safeThis(this);
     menu.showMenuAsync(
@@ -4930,22 +4956,26 @@ void AfterglowAudioProcessorEditor::showLogoZoomMenu()
             .withStandardItemHeight(19),
         [safeThis](int result)
         {
-            if (safeThis != nullptr && result >= 75 && result <= 300)
+            if (safeThis == nullptr)
+                return;
+            safeThis->zoomMenuOpen = false;
+            if (result >= 75 && result <= 300)
                 safeThis->setZoomPercent(result);
+            else if (result == 1001)
+                safeThis->saveInterfaceSettings(true);
         });
 }
 
 void AfterglowAudioProcessorEditor::setZoomPercent(int requestedPercent)
 {
     const int percent = juce::jlimit(75, 300, requestedPercent);
+    processor.setEditorZoomPercent(percent);
     const float scale = static_cast<float>(percent) * 0.01f;
     setSize(juce::roundToInt(static_cast<float>(designWidth) * scale),
             juce::roundToInt(static_cast<float>(activeDesignHeight()) * scale));
     observedEditorWidth = getWidth();
     stableSettingsTicks = 0;
     settingsDirty = false;
-    saveInterfaceSettings();
-    resized();
     information.setText(
         "GUI ZOOM | " + juce::String(percent) + "%\n"
             + juce::String(getWidth()) + " x "
@@ -6504,6 +6534,10 @@ void AfterglowAudioProcessorEditor::paint(juce::Graphics& g)
 
 void AfterglowAudioProcessorEditor::resized()
 {
+    if (zoomTrackingReady)
+        processor.setEditorZoomPercent(juce::roundToInt(
+            100.0f * static_cast<float>(getWidth())
+                / static_cast<float>(designWidth)));
     const int designHeight = activeDesignHeight();
     content.setTransform(juce::AffineTransform());
     content.setBounds(0, 0, designWidth, designHeight);
@@ -6720,6 +6754,12 @@ void AfterglowAudioProcessorEditor::timerCallback()
             updatePresetNavigationDisplay();
     }
 
+    const int currentZoom = juce::roundToInt(
+        100.0f * static_cast<float>(getWidth())
+            / static_cast<float>(designWidth));
+    if (processor.getEditorZoomPercent() != currentZoom)
+        setZoomPercent(processor.getEditorZoomPercent());
+
     const int currentWidth = getWidth();
     const double currentTheme = themeDial != nullptr
                               ? themeDial->slider.getValue() : 100.0;
@@ -6739,15 +6779,17 @@ void AfterglowAudioProcessorEditor::timerCallback()
     }
 }
 
-void AfterglowAudioProcessorEditor::saveInterfaceSettings() const
+void AfterglowAudioProcessorEditor::saveInterfaceSettings(
+    bool setZoomDefault) const
 {
     const auto directory = AfterglowAudioProcessor::getSettingsDirectory();
     if (! directory.isDirectory() && directory.createDirectory().failed())
         return;
 
-    const int scalePercent = juce::jlimit(
-        75, 300, juce::roundToInt(100.0f * static_cast<float>(getWidth())
-                                  / static_cast<float>(designWidth)));
+    // Other GUI preference writes must never change the default zoom.
+    const int scalePercent = setZoomDefault
+        ? processor.getEditorZoomPercent()
+        : loadInterfaceSettings().scalePercent;
     const double themePercent = themeDial != nullptr
         ? juce::jlimit(0.0, 100.0, themeDial->slider.getValue()) : 100.0;
     juce::String text;

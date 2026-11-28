@@ -1,5 +1,22 @@
 # Afterglow — Changelog
 
+## 1.92.0 — Instance Zoom, Colour Lock and Selector MIDI Learn — 28 November 2026
+
+### Added
+
+- Added `Set as Default` beneath a separator in the compact GUI Zoom menu. The current zoom is now stored per plugin instance in DAW state, while only this command changes the global default zoom in `Settings.ini`.
+- Added one sequencer-colour padlock beside LUM. It stores HUE, SAT and LUM as a separate default, overrides preset colours while lit, unlocks without changing the current colour and automatically follows whether the controls match the stored default.
+- Added MIDI Learn destinations for the WAVEFORM and USER selectors, with the same rectangular outlines and bottom-centred CC badges as other selectors. CC values span all available items; the dynamic USER list is empty-safe and avoids reloading an unchanged sequence.
+
+### Changed
+
+- Sequence selection, file loading and parameter notifications now run on the message thread through the existing coalesced MIDI path, so both selectors remain controllable when the editor is closed without performing file or host operations in the audio callback.
+- The zoom popup retains its 75-pixel minimum width, 19-pixel rows, GUI Zoom title, current-mode border, visible-logo hit area, hand cursor, click-to-toggle behaviour and focus-loss dismissal.
+
+### Preserved
+
+- Effect-preset zoom independence, shared stepped WAVEFORM/USER wheel behaviour, all delay DSP, parameter ranges, preset schema and unrelated interface layout remain unchanged.
+
 ## 1.91.9 — Sequencer Menu Scrolling — 28 November 2026
 
 ### Fixed

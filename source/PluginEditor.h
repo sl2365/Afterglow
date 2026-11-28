@@ -350,7 +350,7 @@ private:
     void setFreezeActiveFromUi(bool active);
     void updateFreezeModeDisplay();
     void timerCallback() override;
-    void saveInterfaceSettings() const;
+    void saveInterfaceSettings(bool setZoomDefault = false) const;
     int observedEditorWidth = designWidth;
     double observedThemeValue = 100.0;
     int stableSettingsTicks = 0;
@@ -362,6 +362,8 @@ private:
     bool favouritesViewSelected = false;
     bool sequencerOpen = false;
     bool midiLearnMode = false;
+    bool zoomMenuOpen = false;
+    bool zoomTrackingReady = false;
     bool previousPresetKeyDown = false;
     bool nextPresetKeyDown = false;
     int selectedPresetBrowserColumn = 0;

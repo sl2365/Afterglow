@@ -1,6 +1,8 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 
+#include <algorithm>
+#include <cstdint>
 #include <cmath>
 
 #if JUCE_WINDOWS
@@ -17,6 +19,33 @@ juce::File resolveDataDirectory(const juce::File& parentDirectory)
         legacyDirectory.moveFileTo(dataDirectory);
 
     return dataDirectory;
+}
+
+constexpr std::array<const char*, 3> sequencerColourIds
+{
+    "sequencerHue", "sequencerSaturation", "sequencerLuminance"
+};
+constexpr auto waveformMidiLearnId = "sequencerWaveformAction";
+constexpr auto userWaveformMidiLearnId = "sequencerUserWaveformAction";
+
+void setParameterActualValue(
+    juce::AudioProcessorValueTreeState& parameters,
+    const juce::String& parameterId, float value)
+{
+    auto* parameter = parameters.getParameter(parameterId);
+    if (parameter == nullptr || ! std::isfinite(value))
+        return;
+
+    const auto& range = parameter->getNormalisableRange();
+    const float legal = range.snapToLegalValue(
+        juce::jlimit(range.start, range.end, value));
+    const float normalised = parameter->convertTo0to1(legal);
+    if (juce::approximatelyEqual(parameter->getValue(), normalised))
+        return;
+
+    parameter->beginChangeGesture();
+    parameter->setValueNotifyingHost(normalised);
+    parameter->endChangeGesture();
 }
 
 namespace ParameterIds
@@ -382,6 +411,8 @@ AfterglowAudioProcessor::AfterglowAudioProcessor()
     getSettingsDirectory().createDirectory();
     getPresetsDirectory().createDirectory();
     getSequencesDirectory().createDirectory();
+    loadDefaultInterfacePreferences();
+    refreshUserSequences();
     loadMidiMappings();
 }
 
@@ -405,12 +436,41 @@ int AfterglowAudioProcessor::findParameterIndex(
     return -1;
 }
 
+int AfterglowAudioProcessor::midiTargetIndexForId(
+    const juce::String& targetId) const noexcept
+{
+    if (targetId == waveformMidiLearnId)
+        return waveformMidiTarget;
+    if (targetId == userWaveformMidiLearnId)
+        return userWaveformMidiTarget;
+    return findParameterIndex(targetId);
+}
+
+juce::String AfterglowAudioProcessor::midiTargetIdForIndex(
+    int targetIndex) const
+{
+    if (targetIndex == waveformMidiTarget)
+        return waveformMidiLearnId;
+    if (targetIndex == userWaveformMidiTarget)
+        return userWaveformMidiLearnId;
+
+    const auto& processorParameters = getParameters();
+    if (! juce::isPositiveAndBelow(targetIndex,
+                                   processorParameters.size()))
+        return {};
+    if (const auto* parameter = dynamic_cast<
+            const juce::AudioProcessorParameterWithID*>(
+                processorParameters[targetIndex]))
+        return parameter->getParameterID();
+    return {};
+}
+
 bool AfterglowAudioProcessor::beginMidiLearn(
     const juce::String& parameterId) noexcept
 {
-    const int index = findParameterIndex(parameterId);
+    const int index = midiTargetIndexForId(parameterId);
     midiLearnTargetParameterIndex.store(index, std::memory_order_release);
-    return index >= 0;
+    return index != unmappedMidiTarget;
 }
 
 void AfterglowAudioProcessor::cancelMidiLearn() noexcept
@@ -421,15 +481,18 @@ void AfterglowAudioProcessor::cancelMidiLearn() noexcept
 bool AfterglowAudioProcessor::isMidiLearnPending(
     const juce::String& parameterId) const noexcept
 {
-    return midiLearnTargetParameterIndex.load(std::memory_order_acquire)
-        == findParameterIndex(parameterId);
+    const int target = midiTargetIndexForId(parameterId);
+    return target != unmappedMidiTarget
+        && midiLearnTargetParameterIndex.load(std::memory_order_acquire)
+            == target;
 }
 
 bool AfterglowAudioProcessor::assignMidiCcToParameter(
     const juce::String& parameterId, int cc, int value) noexcept
 {
-    const int parameterIndex = findParameterIndex(parameterId);
-    if (parameterIndex < 0 || ! juce::isPositiveAndBelow(cc, 128))
+    const int parameterIndex = midiTargetIndexForId(parameterId);
+    if (parameterIndex == unmappedMidiTarget
+        || ! juce::isPositiveAndBelow(cc, 128))
         return false;
 
     for (auto& mapping : midiCcParameterIndices)
@@ -444,19 +507,15 @@ bool AfterglowAudioProcessor::assignMidiCcToParameter(
     midiMappingsDirty.store(true, std::memory_order_release);
     midiMappingRevision.fetch_add(1, std::memory_order_acq_rel);
 
-    const auto& processorParameters = getParameters();
-    if (juce::isPositiveAndBelow(parameterIndex,
-                                 processorParameters.size()))
-        processorParameters[parameterIndex]->setValueNotifyingHost(
-            static_cast<float>(juce::jlimit(0, 127, value)) / 127.0f);
+    applyMidiLearnValue(parameterIndex, value);
     return true;
 }
 
 int AfterglowAudioProcessor::getMidiCcForParameter(
     const juce::String& parameterId) const noexcept
 {
-    const int parameterIndex = findParameterIndex(parameterId);
-    if (parameterIndex < 0)
+    const int parameterIndex = midiTargetIndexForId(parameterId);
+    if (parameterIndex == unmappedMidiTarget)
         return -1;
 
     for (int cc = 0; cc < static_cast<int>(midiCcParameterIndices.size());
@@ -470,8 +529,8 @@ int AfterglowAudioProcessor::getMidiCcForParameter(
 void AfterglowAudioProcessor::clearMidiMapping(
     const juce::String& parameterId) noexcept
 {
-    const int parameterIndex = findParameterIndex(parameterId);
-    if (parameterIndex < 0)
+    const int parameterIndex = midiTargetIndexForId(parameterId);
+    if (parameterIndex == unmappedMidiTarget)
         return;
 
     bool changed = false;
@@ -512,7 +571,7 @@ void AfterglowAudioProcessor::processMidiControllers(
         const int parameterIndex =
             midiCcParameterIndices[static_cast<size_t>(cc)].load(
                 std::memory_order_acquire);
-        if (parameterIndex >= 0)
+        if (parameterIndex != unmappedMidiTarget)
         {
             pendingMidiCcValues[static_cast<size_t>(cc)].store(
                 value, std::memory_order_release);
@@ -523,7 +582,6 @@ void AfterglowAudioProcessor::processMidiControllers(
 
 void AfterglowAudioProcessor::handleAsyncUpdate()
 {
-    const auto& processorParameters = getParameters();
     for (int cc = 0; cc < static_cast<int>(pendingMidiCcValues.size()); ++cc)
     {
         const int value = pendingMidiCcValues[static_cast<size_t>(cc)]
@@ -534,15 +592,285 @@ void AfterglowAudioProcessor::handleAsyncUpdate()
         const int parameterIndex =
             midiCcParameterIndices[static_cast<size_t>(cc)].load(
                 std::memory_order_acquire);
-        if (! juce::isPositiveAndBelow(parameterIndex,
-                                       processorParameters.size()))
+        if (parameterIndex != unmappedMidiTarget)
+            applyMidiLearnValue(parameterIndex, value);
+    }
+}
+
+void AfterglowAudioProcessor::loadDefaultInterfacePreferences()
+{
+    juce::StringArray lines;
+    lines.addLines(getSettingsDirectory().getChildFile("Settings.ini")
+                       .loadFileAsString());
+    bool inGuiSection = false;
+    for (auto line : lines)
+    {
+        line = line.trim();
+        if (line.startsWithChar('['))
+        {
+            inGuiSection = line.equalsIgnoreCase("[GUI]");
+            continue;
+        }
+        if (! inGuiSection)
             continue;
 
-        const float normalised = static_cast<float>(value) / 127.0f;
-        auto* parameter = processorParameters[parameterIndex];
-        if (! juce::approximatelyEqual(parameter->getValue(), normalised))
-            parameter->setValueNotifyingHost(normalised);
+        const auto key = line.upToFirstOccurrenceOf("=", false, false)
+                             .trim();
+        if (key.equalsIgnoreCase("ScalePercent"))
+            setEditorZoomPercent(
+                line.fromFirstOccurrenceOf("=", false, false)
+                    .trim().getIntValue());
     }
+
+    const auto xml = juce::XmlDocument::parse(
+        getSettingsDirectory().getChildFile("SequencerColour.xml"));
+    if (xml == nullptr || ! xml->hasTagName("SequencerColour"))
+        return;
+
+    std::array<float, 3> values {};
+    for (size_t index = 0; index < values.size(); ++index)
+    {
+        if (! xml->hasAttribute(sequencerColourIds[index]))
+            return;
+        const double value = xml->getDoubleAttribute(
+            sequencerColourIds[index]);
+        const double minimum = index == 2 ? 0.2 : 0.0;
+        if (! std::isfinite(value) || value < minimum - 0.00001
+            || value > 1.0)
+            return;
+        values[index] = static_cast<float>(value);
+    }
+
+    for (size_t index = 0; index < values.size(); ++index)
+        defaultSequencerColour[index].store(values[index],
+                                            std::memory_order_relaxed);
+    hasDefaultSequencerColour.store(true, std::memory_order_release);
+    applyDefaultSequencerColour();
+}
+
+bool AfterglowAudioProcessor::isSequencerColourLocked() const
+{
+    if (! hasDefaultSequencerColour.load(std::memory_order_acquire))
+        return false;
+
+    for (size_t index = 0; index < sequencerColourIds.size(); ++index)
+    {
+        const auto* value = parameters.getRawParameterValue(
+            sequencerColourIds[index]);
+        if (value == nullptr
+            || std::abs(value->load(std::memory_order_relaxed)
+                        - defaultSequencerColour[index].load(
+                            std::memory_order_relaxed)) > 0.00049f)
+        {
+            colourLockSuppressed.store(false, std::memory_order_relaxed);
+            return false;
+        }
+    }
+    return ! colourLockSuppressed.load(std::memory_order_relaxed);
+}
+
+void AfterglowAudioProcessor::applyDefaultSequencerColour()
+{
+    if (! hasDefaultSequencerColour.load(std::memory_order_acquire))
+        return;
+    for (size_t index = 0; index < sequencerColourIds.size(); ++index)
+        setParameterActualValue(
+            parameters, sequencerColourIds[index],
+            defaultSequencerColour[index].load(std::memory_order_relaxed));
+}
+
+bool AfterglowAudioProcessor::toggleSequencerColourLock()
+{
+    if (isSequencerColourLocked())
+    {
+        colourLockSuppressed.store(true, std::memory_order_relaxed);
+        return true;
+    }
+
+    std::array<float, 3> values {};
+    juce::XmlElement xml("SequencerColour");
+    for (size_t index = 0; index < values.size(); ++index)
+    {
+        const auto* value = parameters.getRawParameterValue(
+            sequencerColourIds[index]);
+        if (value == nullptr)
+            return false;
+        values[index] = value->load(std::memory_order_relaxed);
+        xml.setAttribute(sequencerColourIds[index],
+                         static_cast<double>(values[index]));
+    }
+
+    const juce::TemporaryFile temporary(
+        getSettingsDirectory().getChildFile("SequencerColour.xml"));
+    if (! xml.writeTo(temporary.getFile())
+        || ! temporary.overwriteTargetFileWithTemporary())
+        return false;
+
+    for (size_t index = 0; index < values.size(); ++index)
+        defaultSequencerColour[index].store(values[index],
+                                            std::memory_order_relaxed);
+    hasDefaultSequencerColour.store(true, std::memory_order_release);
+    colourLockSuppressed.store(false, std::memory_order_relaxed);
+    return true;
+}
+
+uint32_t AfterglowAudioProcessor::getSequenceSelectionRevision() noexcept
+{
+    if (resetSequenceSelection.exchange(false, std::memory_order_acq_rel))
+    {
+        selectedWaveform = -1;
+        selectedUserSequence.clear();
+        ++sequenceSelectionRevision;
+    }
+    return sequenceSelectionRevision;
+}
+
+void AfterglowAudioProcessor::refreshUserSequences()
+{
+    (void) getSequenceSelectionRevision();
+    userSequenceRefreshTime = juce::Time::getMillisecondCounter();
+    juce::Array<juce::File> files;
+    getSequencesDirectory().findChildFiles(
+        files, juce::File::findFiles, false, "*.agseq");
+    std::sort(files.begin(), files.end(),
+        [] (const juce::File& left, const juce::File& right)
+        {
+            return left.getFileNameWithoutExtension().compareNatural(
+                       right.getFileNameWithoutExtension(), true) < 0;
+        });
+    if (userSequenceFiles != files)
+    {
+        userSequenceFiles = std::move(files);
+        ++sequenceSelectionRevision;
+    }
+
+    bool selectedFileStillExists = false;
+    for (const auto& file : userSequenceFiles)
+        if (file.getFullPathName() == selectedUserSequence)
+        {
+            selectedFileStillExists = true;
+            break;
+        }
+    if (! selectedFileStillExists && selectedUserSequence.isNotEmpty())
+    {
+        selectedUserSequence.clear();
+        ++sequenceSelectionRevision;
+    }
+}
+
+void AfterglowAudioProcessor::selectWaveform(int index)
+{
+    (void) getSequenceSelectionRevision();
+    if (index < 0 || index >= 14)
+        return;
+
+    const auto* bipolarValue = parameters.getRawParameterValue(
+        "sequencerBipolar");
+    const bool bipolar = bipolarValue != nullptr
+        && bipolarValue->load(std::memory_order_relaxed) >= 0.5f;
+    const auto values = afterglow::sequencer::makeWaveform(
+        static_cast<afterglow::sequencer::Waveform>(index), bipolar);
+    for (int step = 0; step < afterglow::sequencer::stepCount; ++step)
+        setParameterActualValue(
+            parameters, afterglow::sequencer::stepParameterId(step),
+            values[static_cast<size_t>(step)]);
+
+    selectedWaveform = index;
+    selectedUserSequence.clear();
+    ++sequenceSelectionRevision;
+}
+
+bool AfterglowAudioProcessor::selectUserSequence(int index)
+{
+    (void) getSequenceSelectionRevision();
+    if (! juce::isPositiveAndBelow(index, userSequenceFiles.size()))
+        return false;
+
+    const auto file = userSequenceFiles[index];
+    const auto xml = juce::XmlDocument::parse(file);
+    if (xml == nullptr || ! xml->hasTagName("AfterglowSequence"))
+        return false;
+
+    if (xml->hasAttribute("gateShort"))
+        setParameterActualValue(
+            parameters, "sequencerGateShortLength",
+            static_cast<float>(xml->getDoubleAttribute("gateShort", 0.50)));
+    if (xml->hasAttribute("gateLong"))
+        setParameterActualValue(
+            parameters, "sequencerGateLongLength",
+            static_cast<float>(xml->getDoubleAttribute("gateLong", 0.90)));
+
+    for (auto* element : xml->getChildWithTagNameIterator("Step"))
+    {
+        const int step = element->getIntAttribute("index", -1);
+        if (! juce::isPositiveAndBelow(step,
+                                       afterglow::sequencer::stepCount))
+            continue;
+        setParameterActualValue(
+            parameters, afterglow::sequencer::stepParameterId(step),
+            static_cast<float>(element->getDoubleAttribute("value", 1.0)));
+        if (element->hasAttribute("gate"))
+            setParameterActualValue(
+                parameters, afterglow::sequencer::gateStepParameterId(step),
+                static_cast<float>(element->getDoubleAttribute(
+                    "gate", static_cast<double>(static_cast<int>(
+                        afterglow::sequencer::GateStepMode::rest)))));
+    }
+
+    selectedUserSequence = file.getFullPathName();
+    selectedWaveform = -1;
+    ++sequenceSelectionRevision;
+    return true;
+}
+
+void AfterglowAudioProcessor::applyMidiLearnValue(
+    int targetIndex, int value)
+{
+    (void) getSequenceSelectionRevision();
+    value = juce::jlimit(0, 127, value);
+
+    if (targetIndex == waveformMidiTarget)
+    {
+        const int index = value * 14 / 128;
+        if (index != selectedWaveform)
+            selectWaveform(index);
+        return;
+    }
+    if (targetIndex == userWaveformMidiTarget)
+    {
+        if (juce::Time::getMillisecondCounter() - userSequenceRefreshTime
+            >= 1000u)
+            refreshUserSequences();
+        const int count = userSequenceFiles.size();
+        if (count == 0)
+            return;
+        const int index = static_cast<int>(
+            static_cast<std::int64_t>(value) * count / 128);
+        if (userSequenceFiles[index].getFullPathName()
+            != selectedUserSequence)
+            selectUserSequence(index);
+        return;
+    }
+
+    const auto& processorParameters = getParameters();
+    if (! juce::isPositiveAndBelow(targetIndex,
+                                   processorParameters.size()))
+        return;
+    auto* parameter = dynamic_cast<juce::RangedAudioParameter*>(
+        processorParameters[targetIndex]);
+    if (parameter == nullptr)
+        return;
+    const float rawNormalised = static_cast<float>(value) / 127.0f;
+    const float snapped = parameter->convertTo0to1(
+        parameter->convertFrom0to1(rawNormalised));
+    if (! juce::approximatelyEqual(parameter->getValue(), snapped))
+        parameter->setValueNotifyingHost(snapped);
+
+    const auto parameterId = midiTargetIdForIndex(targetIndex);
+    if (parameterId == sequencerColourIds[0]
+        || parameterId == sequencerColourIds[1]
+        || parameterId == sequencerColourIds[2])
+        (void) isSequencerColourLocked();
 }
 
 void AfterglowAudioProcessor::loadMidiMappings()
@@ -562,11 +890,11 @@ void AfterglowAudioProcessor::loadMidiMappings()
         if (separator <= 2)
             continue;
         const int cc = line.substring(2, separator).getIntValue();
-        const int parameterIndex = findParameterIndex(
+        const int parameterIndex = midiTargetIndexForId(
             line.substring(separator + 1).trim());
         if (juce::isPositiveAndBelow(
                 cc, static_cast<int>(midiCcParameterIndices.size()))
-            && parameterIndex >= 0)
+            && parameterIndex != unmappedMidiTarget)
             midiCcParameterIndices[static_cast<size_t>(cc)].store(
                 parameterIndex, std::memory_order_relaxed);
     }
@@ -580,21 +908,15 @@ void AfterglowAudioProcessor::saveMidiMappings()
 
     juce::String text;
     text << "; Afterglow MIDI CC assignments\r\n[MIDI Learn]\r\n";
-    const auto& processorParameters = getParameters();
     for (int cc = 0; cc < static_cast<int>(midiCcParameterIndices.size());
          ++cc)
     {
         const int parameterIndex =
             midiCcParameterIndices[static_cast<size_t>(cc)].load(
                 std::memory_order_acquire);
-        if (! juce::isPositiveAndBelow(parameterIndex,
-                                       processorParameters.size()))
-            continue;
-        if (const auto* parameter = dynamic_cast<
-                const juce::AudioProcessorParameterWithID*>(
-                    processorParameters[parameterIndex]))
-            text << "CC" << cc << "=" << parameter->getParameterID()
-                 << "\r\n";
+        const auto targetId = midiTargetIdForIndex(parameterIndex);
+        if (targetId.isNotEmpty())
+            text << "CC" << cc << "=" << targetId << "\r\n";
     }
 
     if (directory.getChildFile("MidiLearn.ini").replaceWithText(text))
@@ -875,9 +1197,16 @@ juce::Result AfterglowAudioProcessor::loadPresetFromFile(
         return juce::Result::fail(
             "This preset was not created by the current Afterglow version.");
 
+    const bool keepDefaultColour = isSequencerColourLocked();
     restored.removeProperty("currentPresetPath", nullptr);
+    restored.removeProperty("editorZoomPercent", nullptr);
+    restored.removeProperty("colourLockSuppressed", nullptr);
     setSavedParameterState(restored);
     parameters.replaceState(restored);
+    colourLockSuppressed.store(false, std::memory_order_relaxed);
+    if (keepDefaultColour)
+        applyDefaultSequencerColour();
+    resetSequenceSelection.store(true, std::memory_order_release);
     pendingProcessingReset.store(true, std::memory_order_release);
     parameters.state.setProperty("currentPresetPath",
                                  presetFile.getFullPathName(), nullptr);
@@ -6540,6 +6869,11 @@ juce::AudioProcessorEditor* AfterglowAudioProcessor::createEditor()
 void AfterglowAudioProcessor::getStateInformation(juce::MemoryBlock& destination)
 {
     auto state = parameters.copyState();
+    state.setProperty("editorZoomPercent", getEditorZoomPercent(), nullptr);
+    (void) isSequencerColourLocked();
+    state.setProperty("colourLockSuppressed",
+                      colourLockSuppressed.load(std::memory_order_relaxed),
+                      nullptr);
     state.setProperty("schemaVersion", stateSchemaVersion, nullptr);
     if (auto xml = state.createXml())
         copyXmlToBinary(*xml, destination);
@@ -6554,6 +6888,14 @@ void AfterglowAudioProcessor::setStateInformation(const void* data, int size)
     auto restored = juce::ValueTree::fromXml(*xml);
     if (! migrateStateToCurrentSchema(restored))
         return;
+
+    if (restored.hasProperty("editorZoomPercent"))
+        setEditorZoomPercent(static_cast<int>(
+            restored.getProperty("editorZoomPercent")));
+    restored.removeProperty("editorZoomPercent", nullptr);
+    const bool suppressColourLock = static_cast<bool>(
+        restored.getProperty("colourLockSuppressed", false));
+    restored.removeProperty("colourLockSuppressed", nullptr);
 
     auto savedState = restored.createCopy();
     const auto presetPath = restored.getProperty(
@@ -6576,6 +6918,9 @@ void AfterglowAudioProcessor::setStateInformation(const void* data, int size)
 
     setSavedParameterState(savedState);
     parameters.replaceState(restored);
+    colourLockSuppressed.store(suppressColourLock,
+                               std::memory_order_relaxed);
+    resetSequenceSelection.store(true, std::memory_order_release);
     pendingProcessingReset.store(true, std::memory_order_release);
 }
 
