@@ -757,46 +757,6 @@ public:
             editingGateRow = false;
         }
 
-        void nudge(int direction)
-        {
-            std::array<float, afterglow::sequencer::stepCount> values {};
-            for (int step = 0; step < afterglow::sequencer::stepCount; ++step)
-            {
-                const auto index = static_cast<size_t>(step);
-                values[index] = steps[index]->convertFrom0to1(
-                    steps[index]->getValue());
-            }
-            for (int step = 0; step < afterglow::sequencer::stepCount; ++step)
-            {
-                const int source = (step - direction
-                    + afterglow::sequencer::stepCount)
-                    % afterglow::sequencer::stepCount;
-                setParameterActualValue(steps[static_cast<size_t>(step)],
-                                        values[static_cast<size_t>(source)]);
-            }
-            repaint();
-        }
-
-        void nudgeGates(int direction)
-        {
-            std::array<float, afterglow::sequencer::stepCount> values {};
-            for (int step = 0; step < afterglow::sequencer::stepCount; ++step)
-            {
-                const auto index = static_cast<size_t>(step);
-                values[index] = gateSteps[index]->convertFrom0to1(
-                    gateSteps[index]->getValue());
-            }
-            for (int step = 0; step < afterglow::sequencer::stepCount; ++step)
-            {
-                const int source = (step - direction
-                    + afterglow::sequencer::stepCount)
-                    % afterglow::sequencer::stepCount;
-                setParameterActualValue(gateSteps[static_cast<size_t>(step)],
-                                        values[static_cast<size_t>(source)]);
-            }
-            repaint();
-        }
-
         std::function<void()> onSaveRequested;
 
     private:
@@ -1067,10 +1027,11 @@ public:
     {
     public:
         TargetList(AfterglowAudioProcessor& audioProcessor,
-                   std::function<void(const juce::String&)> helpCallback)
-            : processor(audioProcessor), showHelp(std::move(helpCallback))
+                   std::function<void(const juce::String&)> helpCallback,
+                   std::function<juce::Colour()> themeAccentProvider)
+            : processor(audioProcessor), showHelp(std::move(helpCallback)),
+              getThemeAccent(std::move(themeAccentProvider))
         {
-            mode = processor.parameters.getRawParameterValue("mode");
             for (int slot = 0; slot < afterglow::sequencer::targetSlotCount;
                  ++slot)
             {
@@ -1158,10 +1119,8 @@ public:
             graphics.drawText("!!!", randomButtonBounds(),
                               juce::Justification::centred, false);
             const auto slots = assignedSlots();
-            const auto depthColour = modeColourForId(
-                juce::jlimit(1, delayModeCount,
-                    juce::roundToInt(mode != nullptr ? mode->load() : 0.0f)
-                        + 1));
+            const auto depthColour = getThemeAccent != nullptr
+                ? getThemeAccent() : controlAccentColour;
             if (slots.empty())
             {
                 graphics.setColour(knobLabelColour.darker(0.25f));
@@ -1585,7 +1544,7 @@ public:
 
         AfterglowAudioProcessor& processor;
         std::function<void(const juce::String&)> showHelp;
-        std::atomic<float>* mode = nullptr;
+        std::function<juce::Colour()> getThemeAccent;
         std::array<juce::RangedAudioParameter*,
                    afterglow::sequencer::targetSlotCount> choices {};
         std::array<juce::RangedAudioParameter*,
@@ -1603,12 +1562,14 @@ public:
     SequencerPanel(AfterglowAudioProcessor& audioProcessor,
                    LookAndFeel& sharedLookAndFeel,
                    std::function<juce::Colour()> surroundColourProvider,
+                   std::function<juce::Colour()> themeAccentProvider,
                    std::function<void(const juce::String&)> helpCallback)
         : processor(audioProcessor),
           surroundColour(std::move(surroundColourProvider)),
           showHelp(std::move(helpCallback)),
           grid(audioProcessor, sharedLookAndFeel, patternMenuLookAndFeel),
-          targets(audioProcessor, showHelp)
+          targets(audioProcessor, showHelp,
+                  std::move(themeAccentProvider))
     {
         setLookAndFeel(&sharedLookAndFeel);
         addMouseListener(this, true);
@@ -1722,10 +1683,18 @@ public:
         gateModeButton.setColour(juce::ToggleButton::textColourId,
                                  knobLabelColour);
         gateModeButton.getProperties().set("sequencerLabelStyle", true);
-        nudgeLeft.setName("Nudge pattern left");
-        nudgeRight.setName("Nudge pattern right");
-        gateNudgeLeft.setName("Nudge Gates left");
-        gateNudgeRight.setName("Nudge Gates right");
+        nudgeLeft.getProperties().set("midiParameterId",
+                                      "sequencerStepNudge");
+        nudgeRight.getProperties().set("midiParameterId",
+                                       "sequencerStepNudge");
+        gateNudgeLeft.getProperties().set("midiParameterId",
+                                          "sequencerGateNudge");
+        gateNudgeRight.getProperties().set("midiParameterId",
+                                           "sequencerGateNudge");
+        nudgeLeft.setName("Steps Nudge");
+        nudgeRight.setName("Steps Nudge");
+        gateNudgeLeft.setName("Gate Nudge");
+        gateNudgeRight.setName("Gate Nudge");
         for (auto* button : { &nudgeLeft, &nudgeRight,
                               &gateNudgeLeft, &gateNudgeRight })
             button->setClickingTogglesState(false);
@@ -1743,10 +1712,14 @@ public:
         rangeLinkButton.getProperties().set("activeColour",
                                              knobIndicatorColour.toString());
         rangeLinkButton.getProperties().set("outlinedActiveStyle", true);
-        nudgeLeft.onClick = [this] { grid.nudge(-1); };
-        nudgeRight.onClick = [this] { grid.nudge(1); };
-        gateNudgeLeft.onClick = [this] { grid.nudgeGates(-1); };
-        gateNudgeRight.onClick = [this] { grid.nudgeGates(1); };
+        nudgeLeft.onClick = [this]
+        { processor.nudgeSequencerPattern(false, -1); };
+        nudgeRight.onClick = [this]
+        { processor.nudgeSequencerPattern(false, 1); };
+        gateNudgeLeft.onClick = [this]
+        { processor.nudgeSequencerPattern(true, -1); };
+        gateNudgeRight.onClick = [this]
+        { processor.nudgeSequencerPattern(true, 1); };
 
         hostSync.setTooltip("Synchronise the sequencer clock to the host tempo");
         enabledButton.setTooltip("Enable or disable sequencer modulation");
@@ -2637,11 +2610,11 @@ private:
     LookAndFeel patternMenuLookAndFeel { true };
     StepGrid grid;
     TargetList targets;
-    juce::ToggleButton hostSync;
-    juce::ToggleButton enabledButton;
-    juce::ToggleButton bipolarButton;
-    juce::ToggleButton animateButton;
-    juce::ToggleButton gateModeButton;
+    dca::compactRadio::LedLabelToggle hostSync;
+    dca::compactRadio::LedLabelToggle enabledButton;
+    dca::compactRadio::LedLabelToggle bipolarButton;
+    dca::compactRadio::LedLabelToggle animateButton;
+    dca::compactRadio::LedLabelToggle gateModeButton;
     juce::ToggleButton rangeLinkButton;
     juce::ToggleButton colourLockButton;
     SteppedComboBox waveformBox;
@@ -2808,9 +2781,14 @@ public:
                 armedParameterId = target->parameterId;
                 armedControlName = target->name;
                 armedMidiToken = editor.processor.getLastMidiCcToken();
+                const bool absoluteNudge =
+                    target->parameterId == "sequencerStepNudge"
+                    || target->parameterId == "sequencerGateNudge";
                 editor.information.setText(
                     "MIDI LEARN: " + target->name.toUpperCase()
-                        + "\nMove a MIDI CC to assign it; right-click the control to clear its assignment.",
+                        + (absoluteNudge
+                            ? "\nMove an absolute MIDI CC control to set its nudge starting position."
+                            : "\nMove a MIDI CC to assign it; right-click the control to clear its assignment."),
                     juce::dontSendNotification);
                 repaint();
                 return;
@@ -2866,6 +2844,18 @@ private:
             name = component.getName().trim();
         if (name.isEmpty())
             name = parameterId;
+
+        // A nudge arrow pair is one MIDI destination. Draw and hit-test one
+        // shared rectangle instead of two unrelated badges/outlines.
+        for (auto& existing : result)
+        {
+            if (existing.parameterId == parameterId)
+            {
+                existing.bounds = existing.bounds.getUnion(area);
+                existing.round = false;
+                return;
+            }
+        }
         result.push_back({ parameterId, name, area, round });
     }
 
@@ -3653,7 +3643,7 @@ AfterglowAudioProcessorEditor::AfterglowAudioProcessorEditor(AfterglowAudioProce
         "Click the Afterglow logo to choose a GUI zoom factor from 75% to 300%");
     logoMenuButton.onClick = [this] { showLogoZoomMenu(); };
     content.addAndMakeVisible(logoMenuButton);
-    versionLabel.setText("v1.92.0", juce::dontSendNotification);
+    versionLabel.setText("v1.92.3", juce::dontSendNotification);
     versionLabel.setJustificationType(juce::Justification::centred);
     versionLabel.setColour(juce::Label::textColourId, knobIndicatorColour);
     versionLabel.setFont(juce::Font(juce::FontOptions(8.5f, juce::Font::bold)));
@@ -4396,7 +4386,7 @@ AfterglowAudioProcessorEditor::AfterglowAudioProcessorEditor(AfterglowAudioProce
                 juce::dontSendNotification);
     };
 
-    information.setText("AFTERGLOW 1.92.0 | Drag a parameter label onto the sequencer target list\nSEQ opens or closes the modulation panel without disturbing the delay layout.", juce::dontSendNotification);
+    information.setText("AFTERGLOW 1.92.3 | Drag a parameter label onto the sequencer target list\nSEQ opens or closes the modulation panel without disturbing the delay layout.", juce::dontSendNotification);
     information.setColour(juce::Label::textColourId, juce::Colours::lightgrey);
     information.setJustificationType(juce::Justification::centredLeft);
     information.setFont(juce::FontOptions(11.5f));
@@ -4413,6 +4403,12 @@ AfterglowAudioProcessorEditor::AfterglowAudioProcessorEditor(AfterglowAudioProce
                 : 1.0f;
             return juce::Colour(0xff24292f).interpolatedWith(
                 modeColourForId(modeBox.getSelectedId()), amount);
+        },
+        [this]
+        {
+            // The target Depth arcs follow the same un-faded mode accent as
+            // the horizontal Theme colour bar.
+            return modeColourForId(modeBox.getSelectedId());
         },
         [this](const juce::String& helpText)
         {
@@ -4568,9 +4564,17 @@ AfterglowAudioProcessorEditor::AfterglowAudioProcessorEditor(AfterglowAudioProce
 
 AfterglowAudioProcessorEditor::~AfterglowAudioProcessorEditor()
 {
+    closingEditor = true;
     stopTimer();
     if (zoomMenuOpen)
         juce::PopupMenu::dismissAllActiveMenus();
+    presetFileChooser.reset();
+    if (presetOverwriteWindow != nullptr)
+    {
+        presetOverwriteWindow->exitModalState(0);
+        presetOverwriteWindow->setLookAndFeel(nullptr);
+        presetOverwriteWindow.reset();
+    }
     processor.cancelMidiLearn();
     processor.saveMidiMappingsIfNeeded();
     saveInterfaceSettings();
@@ -5251,13 +5255,21 @@ void AfterglowAudioProcessorEditor::showPresetContextMenu(
     menu.setLookAndFeel(&lookAndFeel);
     if (file.existsAsFile())
     {
-        menu.addItem(1, "Copy preset");
+        menu.addItem(1, "Copy");
+        menu.addItem(2, "Paste",
+                     copiedPresetFile.existsAsFile()
+                        && ! favouritesViewSelected
+                        && selectedPresetFolder.isDirectory());
         menu.addSeparator();
+        menu.addItem(3, "Delete");
     }
-    menu.addItem(2, "Paste preset here",
-                 copiedPresetFile.existsAsFile()
-                    && ! favouritesViewSelected
-                    && selectedPresetFolder.isDirectory());
+    else
+    {
+        menu.addItem(2, "Paste",
+                     copiedPresetFile.existsAsFile()
+                        && ! favouritesViewSelected
+                        && selectedPresetFolder.isDirectory());
+    }
     lookAndFeel.setPopupBorderColour(modeColourForId(modeBox.getSelectedId()));
     const auto safeThis = juce::Component::SafePointer<
         AfterglowAudioProcessorEditor>(this);
@@ -5274,8 +5286,75 @@ void AfterglowAudioProcessorEditor::showPresetContextMenu(
                     editor->copyPreset(file);
                 else if (result == 2)
                     editor->pastePresetIntoFolder(destinationFolder);
+                else if (result == 3)
+                    editor->confirmDeletePreset(file);
             }
         });
+}
+
+void AfterglowAudioProcessorEditor::confirmDeletePreset(
+    const juce::File& file)
+{
+    const auto root = AfterglowAudioProcessor::getPresetsDirectory();
+    if (! file.existsAsFile() || ! file.hasFileExtension(presetFileExtension)
+        || (file.getParentDirectory() != root && ! file.isAChildOf(root)))
+        return;
+
+    const auto safeThis = juce::Component::SafePointer<
+        AfterglowAudioProcessorEditor>(this);
+    juce::AlertWindow::showOkCancelBox(
+        juce::AlertWindow::WarningIcon,
+        "Delete Preset",
+        "Delete the preset '" + file.getFileNameWithoutExtension()
+            + "'?\n\nThis moves it to the system Recycle Bin or Trash.",
+        "Delete", "Cancel", this,
+        juce::ModalCallbackFunction::create(
+            [safeThis, file](int result)
+            {
+                auto* editor = safeThis.getComponent();
+                if (editor == nullptr || result != 1)
+                    return;
+
+                const bool wasCurrent = editor->currentPresetFile == file;
+                const bool wasCopied = editor->copiedPresetFile == file;
+                if (! file.moveToTrash())
+                {
+                    juce::AlertWindow::showMessageBoxAsync(
+                        juce::AlertWindow::WarningIcon,
+                        "Preset Deletion Failed",
+                        "The preset could not be moved to the system Recycle Bin or Trash.",
+                        "OK", editor);
+                    return;
+                }
+
+                const auto rootDirectory =
+                    AfterglowAudioProcessor::getPresetsDirectory();
+                const auto relativePath = file.getRelativePathFrom(
+                    rootDirectory).replaceCharacter('\\', '/');
+                const int favouriteIndex =
+                    editor->favouritePresetPaths.indexOf(relativePath, true);
+                if (favouriteIndex >= 0)
+                {
+                    editor->favouritePresetPaths.remove(favouriteIndex);
+                    editor->saveFavouritePresets();
+                }
+                if (wasCopied)
+                    editor->copiedPresetFile = juce::File();
+                if (wasCurrent)
+                {
+                    editor->currentPresetFile = juce::File();
+                    editor->processor.parameters.state.removeProperty(
+                        "currentPresetPath", nullptr);
+                }
+
+                editor->rebuildPresetFolderTree();
+                editor->refreshPresetList();
+                editor->updatePresetNavigationDisplay();
+                editor->information.setText(
+                    "PRESET DELETED: " + file.getFileNameWithoutExtension()
+                        + "\nThe file was moved to the system Recycle Bin or Trash.",
+                    juce::dontSendNotification);
+            }));
 }
 
 void AfterglowAudioProcessorEditor::showCreatePresetFolderDialog(
@@ -5808,7 +5887,63 @@ void AfterglowAudioProcessorEditor::saveCurrentPreset()
         return;
     }
 
-    const auto result = processor.savePresetToFile(currentPresetFile);
+    requestPresetSave(currentPresetFile, false);
+}
+
+void AfterglowAudioProcessorEditor::requestPresetSave(
+    const juce::File& file, bool saveAs)
+{
+    if (closingEditor || presetOverwriteWindow != nullptr)
+        return;
+
+    if (! file.existsAsFile())
+    {
+        writePresetFile(file, saveAs, false);
+        return;
+    }
+
+    presetOverwriteWindow = std::make_unique<juce::AlertWindow>(
+        "Overwrite Preset?",
+        "Are you sure you want to overwrite the preset '"
+            + file.getFileNameWithoutExtension()
+            + "'?\n\nThe existing preset will be replaced with the current settings.",
+        juce::AlertWindow::WarningIcon, this);
+    presetOverwriteWindow->setLookAndFeel(&lookAndFeel);
+    presetOverwriteWindow->addButton(
+        "Cancel", 0,
+        juce::KeyPress(juce::KeyPress::escapeKey, 0, 0));
+    presetOverwriteWindow->addButton("Overwrite", 1);
+
+    const auto safeThis = juce::Component::SafePointer<
+        AfterglowAudioProcessorEditor>(this);
+    presetOverwriteWindow->enterModalState(
+        true,
+        juce::ModalCallbackFunction::create(
+            [safeThis, file, saveAs](int result)
+            {
+                auto* editor = safeThis.getComponent();
+                if (editor == nullptr || editor->closingEditor
+                    || editor->presetOverwriteWindow == nullptr)
+                    return;
+
+                editor->presetOverwriteWindow->setLookAndFeel(nullptr);
+                editor->presetOverwriteWindow.reset();
+                if (result == 1)
+                    editor->writePresetFile(file, saveAs, true);
+            }),
+        false);
+}
+
+void AfterglowAudioProcessorEditor::writePresetFile(
+    const juce::File& file, bool saveAs, bool overwriteConfirmed)
+{
+    if (! overwriteConfirmed && file.existsAsFile())
+    {
+        requestPresetSave(file, saveAs);
+        return;
+    }
+
+    const auto result = processor.savePresetToFile(file);
     if (result.failed())
     {
         information.setText("PRESET SAVE FAILED | " + result.getErrorMessage(),
@@ -5816,11 +5951,23 @@ void AfterglowAudioProcessorEditor::saveCurrentPreset()
         return;
     }
 
-    refreshPresetList();
+    if (saveAs)
+    {
+        currentPresetFile = file;
+        selectedPresetFolder = file.getParentDirectory();
+        rebuildPresetFolderTree();
+    }
+    else
+    {
+        refreshPresetList();
+    }
     updatePresetNavigationDisplay();
     information.setText(
-        "PRESET SAVED: " + currentPresetFile.getFileNameWithoutExtension()
-            + "\nThe current preset file has been overwritten with the latest settings.",
+        juce::String(saveAs ? "PRESET SAVED AS: " : "PRESET SAVED: ")
+            + file.getFileNameWithoutExtension()
+            + (overwriteConfirmed
+                ? "\nThe preset file has been overwritten with the latest settings."
+                : "\nThe preset has been saved."),
         juce::dontSendNotification);
 }
 
@@ -5846,8 +5993,7 @@ void AfterglowAudioProcessorEditor::showPresetSaveAs()
         AfterglowAudioProcessorEditor>(this);
     presetFileChooser->launchAsync(
         juce::FileBrowserComponent::saveMode
-            | juce::FileBrowserComponent::canSelectFiles
-            | juce::FileBrowserComponent::warnAboutOverwriting,
+            | juce::FileBrowserComponent::canSelectFiles,
         [safeThis](const juce::FileChooser& chooser)
         {
             auto* editor = safeThis.getComponent();
@@ -5872,23 +6018,7 @@ void AfterglowAudioProcessorEditor::showPresetSaveAs()
                 return;
             }
 
-            const auto result = editor->processor.savePresetToFile(file);
-            if (result.failed())
-            {
-                editor->information.setText(
-                    "PRESET SAVE FAILED | " + result.getErrorMessage(),
-                    juce::dontSendNotification);
-                return;
-            }
-
-            editor->currentPresetFile = file;
-            editor->selectedPresetFolder = parentDirectory;
-            editor->rebuildPresetFolderTree();
-            editor->updatePresetNavigationDisplay();
-            editor->information.setText(
-                "PRESET SAVED AS: " + file.getFileNameWithoutExtension()
-                    + "\nThe Save button now overwrites this file; use Save As... to save another copy.",
-                juce::dontSendNotification);
+            editor->requestPresetSave(file, true);
         });
 }
 

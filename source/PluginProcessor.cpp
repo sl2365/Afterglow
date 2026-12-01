@@ -27,6 +27,23 @@ constexpr std::array<const char*, 3> sequencerColourIds
 };
 constexpr auto waveformMidiLearnId = "sequencerWaveformAction";
 constexpr auto userWaveformMidiLearnId = "sequencerUserWaveformAction";
+constexpr auto sequencerStepNudgeMidiLearnId = "sequencerStepNudge";
+constexpr auto sequencerGateNudgeMidiLearnId = "sequencerGateNudge";
+
+// One absolute CC position increment equals one sequencer cell. The signed
+// difference also preserves the exact net movement when audio-thread MIDI
+// updates are coalesced before the message-thread handler runs.
+constexpr int absoluteNudgeDelta(int previous, int current) noexcept
+{
+    return current - previous;
+}
+
+constexpr int nudgeSourceIndex(int index, int displacement,
+                               int count) noexcept
+{
+    return count > 0
+        ? (index - displacement % count + count) % count : 0;
+}
 
 void setParameterActualValue(
     juce::AudioProcessorValueTreeState& parameters,
@@ -403,6 +420,11 @@ AfterglowAudioProcessor::AfterglowAudioProcessor()
         mapping.store(-1, std::memory_order_relaxed);
     for (auto& value : pendingMidiCcValues)
         value.store(-1, std::memory_order_relaxed);
+    for (auto& value : pendingMidiNudgeValues)
+        value.store(-1, std::memory_order_relaxed);
+    for (auto& value : midiNudgeFirstValues)
+        value.store(-1, std::memory_order_relaxed);
+    midiNudgeLastValues.fill(-1);
     bindParameterPointers();
     for (auto& value : sequencerAnimatedNormalised)
         value.store(-1.0f, std::memory_order_relaxed);
@@ -443,6 +465,10 @@ int AfterglowAudioProcessor::midiTargetIndexForId(
         return waveformMidiTarget;
     if (targetId == userWaveformMidiLearnId)
         return userWaveformMidiTarget;
+    if (targetId == sequencerStepNudgeMidiLearnId)
+        return sequencerStepNudgeMidiTarget;
+    if (targetId == sequencerGateNudgeMidiLearnId)
+        return sequencerGateNudgeMidiTarget;
     return findParameterIndex(targetId);
 }
 
@@ -453,6 +479,10 @@ juce::String AfterglowAudioProcessor::midiTargetIdForIndex(
         return waveformMidiLearnId;
     if (targetIndex == userWaveformMidiTarget)
         return userWaveformMidiLearnId;
+    if (targetIndex == sequencerStepNudgeMidiTarget)
+        return sequencerStepNudgeMidiLearnId;
+    if (targetIndex == sequencerGateNudgeMidiTarget)
+        return sequencerGateNudgeMidiLearnId;
 
     const auto& processorParameters = getParameters();
     if (! juce::isPositiveAndBelow(targetIndex,
@@ -491,23 +521,50 @@ bool AfterglowAudioProcessor::assignMidiCcToParameter(
     const juce::String& parameterId, int cc, int value) noexcept
 {
     const int parameterIndex = midiTargetIndexForId(parameterId);
-    if (parameterIndex == unmappedMidiTarget
-        || ! juce::isPositiveAndBelow(cc, 128))
+    if (parameterIndex == unmappedMidiTarget || cc < 0 || cc >= 128)
         return false;
 
-    for (auto& mapping : midiCcParameterIndices)
+    for (size_t index = 0; index < midiCcParameterIndices.size(); ++index)
     {
+        auto& mapping = midiCcParameterIndices[index];
         int expected = parameterIndex;
-        mapping.compare_exchange_strong(
-            expected, -1, std::memory_order_acq_rel);
+        if (mapping.compare_exchange_strong(
+                expected, -1, std::memory_order_acq_rel))
+        {
+            pendingMidiNudgeValues[index].store(
+                -1, std::memory_order_release);
+            midiNudgeFirstValues[index].store(
+                -1, std::memory_order_release);
+            midiNudgeLastValues[index] = -1;
+        }
     }
-    midiCcParameterIndices[static_cast<size_t>(cc)].store(
+    const auto ccIndex = static_cast<size_t>(cc);
+    midiCcParameterIndices[ccIndex].store(
         parameterIndex, std::memory_order_release);
+    pendingMidiCcValues[ccIndex].store(
+        -1, std::memory_order_release);
+    pendingMidiNudgeValues[ccIndex].store(
+        -1, std::memory_order_release);
+    midiNudgeFirstValues[ccIndex].store(
+        -1, std::memory_order_release);
+    midiNudgeLastValues[ccIndex] = -1;
     midiLearnTargetParameterIndex.store(-1, std::memory_order_release);
     midiMappingsDirty.store(true, std::memory_order_release);
     midiMappingRevision.fetch_add(1, std::memory_order_acq_rel);
 
-    applyMidiLearnValue(parameterIndex, value);
+    if (parameterIndex == sequencerStepNudgeMidiTarget
+        || parameterIndex == sequencerGateNudgeMidiTarget)
+    {
+        // The learning gesture supplies the absolute starting position and
+        // must not rotate the sequence. Later values use signed differences.
+        midiNudgeFirstValues[ccIndex].store(
+            value, std::memory_order_release);
+        midiNudgeLastValues[ccIndex] = value;
+    }
+    else
+    {
+        applyMidiLearnValue(parameterIndex, value);
+    }
     return true;
 }
 
@@ -534,12 +591,20 @@ void AfterglowAudioProcessor::clearMidiMapping(
         return;
 
     bool changed = false;
-    for (auto& mapping : midiCcParameterIndices)
+    for (size_t index = 0; index < midiCcParameterIndices.size(); ++index)
     {
+        auto& mapping = midiCcParameterIndices[index];
         int expected = parameterIndex;
         if (mapping.compare_exchange_strong(
                 expected, -1, std::memory_order_acq_rel))
+        {
+            pendingMidiNudgeValues[index].store(
+                -1, std::memory_order_release);
+            midiNudgeFirstValues[index].store(
+                -1, std::memory_order_release);
+            midiNudgeLastValues[index] = -1;
             changed = true;
+        }
     }
     if (changed)
     {
@@ -568,13 +633,35 @@ void AfterglowAudioProcessor::processMidiControllers(
                                 | static_cast<uint32_t>(value),
                               std::memory_order_release);
 
+        // While a destination is armed, the captured CC is the learning
+        // gesture itself. Do not also apply its previous mapping; assignment
+        // on the message thread will either use this absolute position as the
+        // nudge baseline or apply it once to the newly learned parameter.
+        if (midiLearnTargetParameterIndex.load(
+                std::memory_order_acquire) != unmappedMidiTarget)
+            continue;
+
         const int parameterIndex =
             midiCcParameterIndices[static_cast<size_t>(cc)].load(
                 std::memory_order_acquire);
         if (parameterIndex != unmappedMidiTarget)
         {
-            pendingMidiCcValues[static_cast<size_t>(cc)].store(
-                value, std::memory_order_release);
+            if (parameterIndex == sequencerStepNudgeMidiTarget
+                || parameterIndex == sequencerGateNudgeMidiTarget)
+            {
+                const auto ccIndex = static_cast<size_t>(cc);
+                int unset = -1;
+                (void) midiNudgeFirstValues[ccIndex]
+                    .compare_exchange_strong(
+                        unset, value, std::memory_order_acq_rel);
+                pendingMidiNudgeValues[ccIndex].store(
+                    value, std::memory_order_release);
+            }
+            else
+            {
+                pendingMidiCcValues[static_cast<size_t>(cc)].store(
+                    value, std::memory_order_release);
+            }
             triggerAsyncUpdate();
         }
     }
@@ -584,16 +671,72 @@ void AfterglowAudioProcessor::handleAsyncUpdate()
 {
     for (int cc = 0; cc < static_cast<int>(pendingMidiCcValues.size()); ++cc)
     {
+        const int parameterIndex =
+            midiCcParameterIndices[static_cast<size_t>(cc)].load(
+                std::memory_order_acquire);
+        if (parameterIndex == sequencerStepNudgeMidiTarget
+            || parameterIndex == sequencerGateNudgeMidiTarget)
+        {
+            const auto ccIndex = static_cast<size_t>(cc);
+            const int current = pendingMidiNudgeValues[ccIndex]
+                .exchange(-1, std::memory_order_acq_rel);
+            if (current < 0)
+                continue;
+
+            const int previous = midiNudgeLastValues[ccIndex] >= 0
+                ? midiNudgeLastValues[ccIndex]
+                : midiNudgeFirstValues[ccIndex].load(
+                    std::memory_order_acquire);
+            midiNudgeLastValues[ccIndex] = current;
+            const int displacement = previous >= 0
+                ? absoluteNudgeDelta(previous, current) : 0;
+            if (displacement != 0)
+                nudgeSequencerPattern(
+                    parameterIndex == sequencerGateNudgeMidiTarget,
+                    displacement);
+            continue;
+        }
+
         const int value = pendingMidiCcValues[static_cast<size_t>(cc)]
             .exchange(-1, std::memory_order_acq_rel);
         if (value < 0)
             continue;
 
-        const int parameterIndex =
-            midiCcParameterIndices[static_cast<size_t>(cc)].load(
-                std::memory_order_acquire);
         if (parameterIndex != unmappedMidiTarget)
             applyMidiLearnValue(parameterIndex, value);
+    }
+}
+
+void AfterglowAudioProcessor::nudgeSequencerPattern(
+    bool gates, int displacement)
+{
+    constexpr int count = afterglow::sequencer::stepCount;
+    if (displacement % count == 0)
+        return;
+
+    std::array<juce::RangedAudioParameter*, count> cells {};
+    std::array<float, count> values {};
+    for (int index = 0; index < count; ++index)
+    {
+        cells[static_cast<size_t>(index)] = parameters.getParameter(
+            gates ? afterglow::sequencer::gateStepParameterId(index)
+                  : afterglow::sequencer::stepParameterId(index));
+        auto* parameter = cells[static_cast<size_t>(index)];
+        if (parameter == nullptr)
+            return;
+        values[static_cast<size_t>(index)] = parameter->convertFrom0to1(
+            parameter->getValue());
+    }
+
+    for (int index = 0; index < count; ++index)
+    {
+        auto* parameter = cells[static_cast<size_t>(index)];
+        const auto source = static_cast<size_t>(nudgeSourceIndex(
+            index, displacement, count));
+        parameter->beginChangeGesture();
+        parameter->setValueNotifyingHost(
+            parameter->convertTo0to1(values[source]));
+        parameter->endChangeGesture();
     }
 }
 
@@ -892,8 +1035,8 @@ void AfterglowAudioProcessor::loadMidiMappings()
         const int cc = line.substring(2, separator).getIntValue();
         const int parameterIndex = midiTargetIndexForId(
             line.substring(separator + 1).trim());
-        if (juce::isPositiveAndBelow(
-                cc, static_cast<int>(midiCcParameterIndices.size()))
+        if (cc >= 0
+            && cc < static_cast<int>(midiCcParameterIndices.size())
             && parameterIndex != unmappedMidiTarget)
             midiCcParameterIndices[static_cast<size_t>(cc)].store(
                 parameterIndex, std::memory_order_relaxed);

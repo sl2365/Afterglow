@@ -1,5 +1,45 @@
 # Afterglow — Changelog
 
+## 1.92.3 — Absolute MIDI Nudge — 1 December 2026
+
+### Changed
+
+- Replaced the relative STEPS/GATE MIDI decoder with the shared absolute-CC implementation. One unit of signed controller-position change now moves one cell, while larger and rapid changes preserve their exact net circular displacement across all 32 cells.
+- Learning or reassigning a nudge CC now records that controller position as its baseline without moving the pattern. Restored mappings establish the same baseline from their first captured value.
+- Updated the MIDI Learn guidance and README to identify the required absolute 0–127 controller mode.
+
+### Preserved
+
+- STEPS and GATE assignments remain independent, mouse arrows still move one cell per click, mappings still work with the editor closed, and all effect DSP, presets, parameter schema and unrelated MIDI assignments remain unchanged.
+
+## 1.92.2 — Preset Menu Order — 1 December 2026
+
+### Changed
+
+- Reordered the preset-list context menu to `Copy`, `Paste`, separator, `Delete`, matching the shared Dead Channel Audio preset-browser convention.
+
+### Preserved
+
+- Preset copying, destination selection, overwrite confirmation, Recycle Bin/Trash deletion and all unrelated DSP and interface behaviour remain unchanged.
+
+## 1.92.1 — Nudge MIDI Learn and Preset Safety — 1 December 2026
+
+### Added
+
+- Added MIDI Learn destinations for the sequencer STEPS and GATE nudge-arrow pairs. Each pair is one shared destination and accepts relative two's-complement encoder movement, including accelerated signed values, without moving the pattern during learning.
+- Added `Delete preset...` to the preset-list context menu. Confirmed deletion moves the preset to the system Recycle Bin or Trash and updates favourites, copied-preset state and the current preset reference safely.
+- Added the Template-matched asynchronous `Overwrite Preset?` warning to Save and Save As whenever the final normalised destination already exists. Cancel and Escape perform no write and preserve the current selection and reset baseline.
+
+### Changed
+
+- Moved sequencer nudge rotation into the processor's message-thread path so every accumulated encoder tick is retained, circular 32-cell rotation works with the editor closed, and mouse arrows use the same implementation.
+- Limited every unboxed LED/label toggle's active mouse area to its painted LED-to-text span while retaining the larger layout bounds used for alignment.
+- Changed each sequencer target Depth ring and arc to use the exact unfaded current-mode accent used by the Theme colour bar.
+
+### Preserved
+
+- Existing absolute MIDI Learn assignments, effect DSP, sequencer patterns, preset schema, HSL target-label colours and unrelated interface layout remain unchanged.
+
 ## 1.92.0 — Instance Zoom, Colour Lock and Selector MIDI Learn — 28 November 2026
 
 ### Added

@@ -1,5 +1,6 @@
 #pragma once
 #include "PluginProcessor.h"
+#include "CompactRadioStyle.h"
 #include <cmath>
 #include <functional>
 
@@ -246,13 +247,13 @@ private:
     juce::ToggleButton freezeModeButton;
     juce::Label freezeModeLabel;
     std::unique_ptr<juce::ParameterAttachment> freezeModeAttachment;
-    juce::ToggleButton linkButton { "Link L/R" };
+    dca::compactRadio::LedLabelToggle linkButton { "Link L/R" };
     std::unique_ptr<juce::ParameterAttachment> linkAttachment;
     juce::ToggleButton syncLeftButton;
     juce::ToggleButton syncRightButton;
     std::unique_ptr<juce::ParameterAttachment> syncLeftAttachment;
     std::unique_ptr<juce::ParameterAttachment> syncRightAttachment;
-    juce::ToggleButton pingPongButton { "Ping-Pong" };
+    dca::compactRadio::LedLabelToggle pingPongButton { "Ping-Pong" };
     std::unique_ptr<juce::ParameterAttachment> pingPongAttachment;
     std::unique_ptr<juce::ParameterAttachment> delayStyleAttachment;
     juce::ToggleButton multiTapButton;
@@ -287,6 +288,7 @@ private:
     std::unique_ptr<FolderTreeItem> presetFolderRoot;
     std::unique_ptr<juce::FileChooser> presetFileChooser;
     std::unique_ptr<juce::AlertWindow> presetFolderNameWindow;
+    std::unique_ptr<juce::AlertWindow> presetOverwriteWindow;
     juce::Array<juce::File> visiblePresetFiles;
     juce::File selectedPresetFolder;
     juce::File currentPresetFile;
@@ -333,6 +335,7 @@ private:
     void copyPreset(const juce::File&);
     void pastePresetIntoFolder(const juce::File&);
     void showCreatePresetFolderDialog(const juce::File&);
+    void confirmDeletePreset(const juce::File&);
     void confirmDeletePresetFolder(const juce::File&);
     juce::Array<juce::File> favouritePresetFiles() const;
     juce::Array<juce::File> navigationPresetFiles() const;
@@ -341,6 +344,9 @@ private:
     void loadFavouritePresets();
     void saveFavouritePresets() const;
     void saveCurrentPreset();
+    void requestPresetSave(const juce::File&, bool saveAs);
+    void writePresetFile(const juce::File&, bool saveAs,
+                         bool overwriteConfirmed);
     void showPresetSaveAs();
     int getNumRows() override;
     void paintListBoxItem(int, juce::Graphics&, int, int, bool) override;
@@ -351,6 +357,7 @@ private:
     void updateFreezeModeDisplay();
     void timerCallback() override;
     void saveInterfaceSettings(bool setZoomDefault = false) const;
+    bool closingEditor = false;
     int observedEditorWidth = designWidth;
     double observedThemeValue = 100.0;
     int stableSettingsTicks = 0;

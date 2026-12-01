@@ -77,6 +77,7 @@ public:
     }
     void selectWaveform(int index);
     bool selectUserSequence(int index);
+    void nudgeSequencerPattern(bool gates, int displacement);
     bool beginMidiLearn(const juce::String& parameterId) noexcept;
     void cancelMidiLearn() noexcept;
     bool isMidiLearnPending(const juce::String& parameterId) const noexcept;
@@ -669,8 +670,16 @@ private:
     static constexpr int unmappedMidiTarget = -1;
     static constexpr int waveformMidiTarget = -2;
     static constexpr int userWaveformMidiTarget = -3;
+    static constexpr int sequencerStepNudgeMidiTarget = -4;
+    static constexpr int sequencerGateNudgeMidiTarget = -5;
     std::array<std::atomic<int>, 128> midiCcParameterIndices {};
     std::array<std::atomic<int>, 128> pendingMidiCcValues {};
+    std::array<std::atomic<int>, 128> pendingMidiNudgeValues {};
+    std::array<std::atomic<int>, 128> midiNudgeFirstValues {};
+    static_assert(std::atomic<int>::is_always_lock_free,
+                  "MIDI capture must remain lock-free");
+    // Message-thread baselines for absolute STEPS/GATE MIDI nudge controls.
+    std::array<int, 128> midiNudgeLastValues {};
     std::atomic<int> midiLearnTargetParameterIndex { -1 };
     std::atomic<uint32_t> midiMappingRevision { 0 };
     std::atomic<uint32_t> lastMidiCcToken { 0 };
