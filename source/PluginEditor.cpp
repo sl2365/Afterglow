@@ -244,6 +244,9 @@ public:
 
     void resized() override
     {
+        list.setColour(juce::ListBox::backgroundColourId,
+                       afterglowTheme::ink(
+                           *this, juce::Colour(0xff14181d)));
         // Leave the same two-pixel frame visible as the Mode and Type menus.
         list.setBounds(getLocalBounds().reduced(2));
         if (rowToReveal >= 0)
@@ -267,15 +270,17 @@ private:
 
         if (rowIsSelected)
         {
-            g.setColour(juce::Colour(0xff2a3037));
+            g.setColour(afterglowTheme::ink(
+                *this, juce::Colour(0xff2a3037)));
             g.fillRoundedRectangle(3.0f, 1.0f,
                                    static_cast<float>(width - 6),
                                    static_cast<float>(height - 2), 2.0f);
         }
 
         g.setColour(rowIsSelected
-            ? knobIndicatorColour.brighter(0.28f)
-            : knobValueColour);
+            ? afterglowTheme::ink(*this, knobIndicatorColour)
+                  .brighter(0.28f)
+            : afterglowTheme::ink(*this, knobValueColour));
         g.setFont(getLookAndFeel().getPopupMenuFont());
         g.drawFittedText(files.getReference(row).getFileNameWithoutExtension(),
                          8, 0, juce::jmax(0, width - 16), height,
@@ -370,15 +375,18 @@ public:
     {
         if (isSelected())
         {
-            g.setColour(presetAccentColour.withAlpha(0.30f));
+            g.setColour(afterglowTheme::ink(
+                *this, presetAccentColour).withAlpha(0.30f));
             g.fillRoundedRectangle(0.0f, 1.0f, static_cast<float>(width),
                                    static_cast<float>(height - 2), 3.0f);
         }
 
         if (isFavouriteItem)
         {
-            g.setColour(isSelected() ? knobIndicatorColour
-                                     : knobLabelColour.brighter(0.12f));
+            g.setColour(isSelected()
+                ? afterglowTheme::ink(*this, knobIndicatorColour)
+                : afterglowTheme::ink(*this, knobLabelColour)
+                      .brighter(0.12f));
             g.fillPath(makeStarPath({ 2.0f,
                 static_cast<float>(height) * 0.5f - 6.0f,
                 12.0f, 12.0f }));
@@ -388,14 +396,17 @@ public:
             const auto folderBounds = juce::Rectangle<float>(
                 2.0f, static_cast<float>(height) * 0.5f - 5.0f,
                 13.0f, 10.0f);
-            g.setColour(isSelected() ? knobIndicatorColour
-                                     : knobLabelColour.brighter(0.12f));
+            g.setColour(isSelected()
+                ? afterglowTheme::ink(*this, knobIndicatorColour)
+                : afterglowTheme::ink(*this, knobLabelColour)
+                      .brighter(0.12f));
             g.fillRoundedRectangle(folderBounds, 1.5f);
             g.fillRect(folderBounds.getX() + 1.5f,
                        folderBounds.getY() - 2.0f, 5.0f, 3.0f);
         }
         g.setColour(isSelected() ? juce::Colours::white
-                                 : knobValueColour);
+                                 : afterglowTheme::ink(
+                                     *this, knobValueColour));
         g.setFont(juce::Font(juce::FontOptions(11.0f)));
         g.drawFittedText(isFavouriteItem ? "Favourites"
                                          : directory.getFileName(),
@@ -507,7 +518,8 @@ public:
         void paint(juce::Graphics& graphics) override
         {
             const auto whole = getLocalBounds().toFloat();
-            graphics.setColour(juce::Colour(0xff10151a));
+            graphics.setColour(afterglowTheme::ink(
+                *this, juce::Colour(0xff10151a)));
             graphics.fillRoundedRectangle(whole, 5.0f);
             const auto graph = graphBounds();
             const float columnWidth = graph.getWidth()
@@ -600,12 +612,15 @@ public:
                         juce::jmax(1.0f, columnWidth - 2.0f),
                         juce::jmax(0.0f, graph.getHeight() * displayed));
                 }
-                graphics.setColour(juce::Colour(0x553b4650));
+                graphics.setColour(afterglowTheme::ink(
+                    *this, juce::Colour(0xff3b4650)).withAlpha(
+                        static_cast<juce::uint8>(0x55)));
                 graphics.drawVerticalLine(juce::roundToInt(x + columnWidth),
                                            graph.getY(), graph.getBottom());
                 if (step % 4 == 0)
                 {
-                    graphics.setColour(knobLabelColour);
+                    graphics.setColour(afterglowTheme::ink(
+                        *this, knobLabelColour));
                     graphics.drawText(juce::String(step + 1),
                         juce::roundToInt(x), 0,
                         juce::roundToInt(columnWidth * 4.0f), 12,
@@ -676,7 +691,8 @@ public:
                 const auto cellAccent = accent.withAlpha(
                     step == active ? 0.95f : 0.72f);
 
-                graphics.setColour(juce::Colour(0xff111820));
+                graphics.setColour(afterglowTheme::ink(
+                    *this, juce::Colour(0xff111820)));
                 graphics.fillRoundedRectangle(cell, 2.0f);
                 if (mode == afterglow::sequencer::GateStepMode::shortStep)
                 {
@@ -704,7 +720,9 @@ public:
                         arrow.startNewSubPath(centre.x + halfWidth, centre.y);
                         arrow.lineTo(centre.x + halfWidth - halfHeight,
                                      centre.y + halfHeight);
-                        graphics.setColour(juce::Colour(0xff10151a)
+                        graphics.setColour(afterglowTheme::ink(
+                                                *this,
+                                                juce::Colour(0xff10151a))
                                                .withAlpha(0.88f));
                         graphics.strokePath(
                             arrow, juce::PathStrokeType(1.25f));
@@ -713,7 +731,8 @@ public:
 
                 graphics.setColour(
                     mode == afterglow::sequencer::GateStepMode::off
-                        ? knobTrackColour : cellAccent.brighter(0.18f));
+                        ? afterglowTheme::ink(*this, knobTrackColour)
+                        : cellAccent.brighter(0.18f));
                 graphics.drawRoundedRectangle(
                     cell, 2.0f, step == active ? 1.4f : 0.8f);
                 if (step < first || step > last)
@@ -1103,27 +1122,34 @@ public:
 
         void paint(juce::Graphics& graphics) override
         {
-            graphics.setColour(juce::Colour(0xff10151a));
+            graphics.setColour(afterglowTheme::ink(
+                *this, juce::Colour(0xff10151a)));
             graphics.fillRoundedRectangle(getLocalBounds().toFloat(), 5.0f);
             graphics.setColour(dragOver
-                ? controlAccentColour.brighter(0.25f)
-                : controlAccentColour.withAlpha(0.65f));
+                ? afterglowTheme::ink(*this, controlAccentColour)
+                      .brighter(0.25f)
+                : afterglowTheme::ink(*this, controlAccentColour)
+                      .withAlpha(0.65f));
             graphics.drawRoundedRectangle(getLocalBounds().toFloat().reduced(0.5f),
                                            5.0f, dragOver ? 2.0f : 1.0f);
-            graphics.setColour(knobLabelColour);
+            graphics.setColour(afterglowTheme::ink(
+                *this, knobLabelColour));
             graphics.setFont(juce::FontOptions(10.5f, juce::Font::bold));
             graphics.drawText("TARGETS", 5, 3, getWidth() - 10, 14,
                               juce::Justification::centred);
-            graphics.setColour(knobIndicatorColour);
+            graphics.setColour(afterglowTheme::ink(
+                *this, knobIndicatorColour));
             graphics.setFont(juce::FontOptions(12.5f, juce::Font::bold));
             graphics.drawText("!!!", randomButtonBounds(),
                               juce::Justification::centred, false);
             const auto slots = assignedSlots();
             const auto depthColour = getThemeAccent != nullptr
-                ? getThemeAccent() : controlAccentColour;
+                ? getThemeAccent()
+                : afterglowTheme::ink(*this, controlAccentColour);
             if (slots.empty())
             {
-                graphics.setColour(knobLabelColour.darker(0.25f));
+                graphics.setColour(afterglowTheme::ink(
+                    *this, knobLabelColour).darker(0.25f));
                 graphics.setFont(juce::FontOptions(10.5f));
                 graphics.drawFittedText("DROP PARAMETER LABELS HERE",
                     8, 28, getWidth() - 16, getHeight() - 36,
@@ -1145,19 +1171,26 @@ public:
                 const int y = 20 + visibleRow * rowHeight;
                 const bool isEnabled = enabledForSlot(slot);
                 graphics.setColour(isEnabled
-                                             ? controlAccentColour.withAlpha(0.18f)
-                                             : juce::Colour(0xff171c21));
+                                             ? afterglowTheme::ink(
+                                                   *this,
+                                                   controlAccentColour)
+                                                   .withAlpha(0.18f)
+                                             : afterglowTheme::ink(
+                                                   *this,
+                                                   juce::Colour(0xff171c21)));
                 graphics.fillRoundedRectangle(4.0f, static_cast<float>(y),
                     static_cast<float>(getWidth() - 8),
                     static_cast<float>(rowHeight - 2), 2.5f);
-                graphics.setColour(isEnabled ? controlAccentColour
-                                             : knobTrackColour);
+                graphics.setColour(isEnabled
+                    ? afterglowTheme::ink(*this, controlAccentColour)
+                    : afterglowTheme::ink(*this, knobTrackColour));
                 graphics.fillEllipse(8.0f, static_cast<float>(y + 6), 6.0f, 6.0f);
 
                 const auto knob = depthBoundsForVisibleRow(visibleRow).toFloat();
                 const float rowAlpha = isEnabled ? 1.0f : 0.42f;
-                graphics.setColour(juce::Colour(0xff090c0f).withMultipliedAlpha(
-                    rowAlpha));
+                graphics.setColour(afterglowTheme::ink(
+                    *this, juce::Colour(0xff090c0f))
+                    .withMultipliedAlpha(rowAlpha));
                 graphics.fillEllipse(knob);
                 graphics.setColour(depthColour.withAlpha(
                     0.42f * rowAlpha));
@@ -1184,14 +1217,17 @@ public:
                             juce::PathStrokeType::rounded));
                 }
 
-                graphics.setColour(isEnabled ? knobValueColour
-                                             : knobLabelColour.darker(0.35f));
+                graphics.setColour(isEnabled
+                    ? afterglowTheme::ink(*this, knobValueColour)
+                    : afterglowTheme::ink(*this, knobLabelColour)
+                          .darker(0.35f));
                 graphics.setFont(juce::FontOptions(10.5f,
                     isEnabled ? juce::Font::bold : juce::Font::plain));
                 graphics.drawFittedText(afterglow::sequencer::targetName(
                         choiceForSlot(slot)), 38, y + 1, getWidth() - 61,
                     rowHeight - 4, juce::Justification::centredLeft, 1);
-                graphics.setColour(knobLabelColour);
+                graphics.setColour(afterglowTheme::ink(
+                    *this, knobLabelColour));
                 const float closeX = static_cast<float>(getWidth() - 12);
                 const float closeY = static_cast<float>(y)
                                    + 0.5f * static_cast<float>(rowHeight - 2);
@@ -1202,7 +1238,8 @@ public:
             }
             if (canScrollUp())
             {
-                graphics.setColour(controlAccentColour);
+                graphics.setColour(afterglowTheme::ink(
+                    *this, controlAccentColour));
                 const auto bounds = scrollUpBounds().toFloat();
                 const auto centre = bounds.getCentre();
                 graphics.drawLine(centre.x - 4.0f, centre.y + 2.0f,
@@ -1212,7 +1249,8 @@ public:
             }
             if (canScrollDown())
             {
-                graphics.setColour(controlAccentColour);
+                graphics.setColour(afterglowTheme::ink(
+                    *this, controlAccentColour));
                 const auto bounds = scrollDownBounds().toFloat();
                 const auto centre = bounds.getCentre();
                 graphics.drawLine(centre.x - 4.0f, centre.y - 2.0f,
@@ -1561,17 +1599,21 @@ public:
 
     SequencerPanel(AfterglowAudioProcessor& audioProcessor,
                    LookAndFeel& sharedLookAndFeel,
-                   std::function<juce::Colour()> surroundColourProvider,
+                   std::function<void(juce::Graphics&,
+                                      juce::Rectangle<float>)>
+                       surroundPainter,
                    std::function<juce::Colour()> themeAccentProvider,
                    std::function<void(const juce::String&)> helpCallback)
         : processor(audioProcessor),
-          surroundColour(std::move(surroundColourProvider)),
+          paintSurround(std::move(surroundPainter)),
           showHelp(std::move(helpCallback)),
           grid(audioProcessor, sharedLookAndFeel, patternMenuLookAndFeel),
           targets(audioProcessor, showHelp,
                   std::move(themeAccentProvider))
     {
         setLookAndFeel(&sharedLookAndFeel);
+        patternMenuLookAndFeel.setThemePalette(
+            sharedLookAndFeel.getThemePalette());
         addMouseListener(this, true);
         addAndMakeVisible(grid);
         addAndMakeVisible(targets);
@@ -1656,9 +1698,6 @@ public:
         midiTarget(releaseSlider, "sequencerRelease");
         midiTarget(peakSlider, "sequencerPeak");
         midiTarget(moveSlider, "sequencerMove");
-        midiTarget(colourSlider, "sequencerHue");
-        midiTarget(saturationSlider, "sequencerSaturation");
-        midiTarget(luminanceSlider, "sequencerLuminance");
         for (auto* button : { &hostSync, &enabledButton, &bipolarButton,
                               &animateButton })
         {
@@ -2077,6 +2116,10 @@ public:
     {
         return animateButton.getToggleState();
     }
+    bool isSequenceChooserActive() const noexcept
+    {
+        return sequenceFileChooser != nullptr;
+    }
     void setAnimate(bool shouldAnimate)
     {
         animateButton.setToggleState(shouldAnimate,
@@ -2135,24 +2178,43 @@ public:
         updateAnimatedControls();
     }
 
+    void refreshComponentTheme(const afterglowTheme::Palette& palette)
+    {
+        patternMenuLookAndFeel.setThemePalette(palette);
+        repaint();
+        grid.repaint();
+        targets.repaint();
+    }
+
     void paint(juce::Graphics& graphics) override
     {
-        const auto surround = surroundColour != nullptr
-            ? surroundColour() : juce::Colour(0xff24292f);
-        graphics.setColour(surround);
-        graphics.fillRoundedRectangle(getLocalBounds().toFloat(), 12.0f);
-        const auto panelColour = juce::Colour(0xff171b20);
-        const auto drawPanel = [&graphics, panelColour](juce::Rectangle<float> area)
+        if (paintSurround != nullptr)
+            paintSurround(graphics, getLocalBounds().toFloat());
+        else
+        {
+            graphics.setColour(afterglowTheme::ink(
+                *this, juce::Colour(0xff24292f)));
+            graphics.fillRoundedRectangle(
+                getLocalBounds().toFloat(), 12.0f);
+        }
+        const auto panelColour = afterglowTheme::colour(
+            processor.componentPalette(),
+            afterglowTheme::sequencerPanelBackground);
+        const auto drawPanel = [this, &graphics, panelColour](
+                                   juce::Rectangle<float> area)
         {
             graphics.setColour(panelColour);
             graphics.fillRoundedRectangle(area, 8.0f);
-            graphics.setColour(knobTrackColour);
+            graphics.setColour(afterglowTheme::ink(
+                *this, knobTrackColour));
             graphics.drawRoundedRectangle(area, 8.0f, 1.0f);
         };
         drawPanel({ 10.0f, 10.0f, static_cast<float>(getWidth() - 20), 68.0f });
         drawPanel({ 10.0f, 84.0f, static_cast<float>(getWidth() - 20), 152.0f });
+        const auto labelColour = afterglowTheme::ink(
+            *this, knobLabelColour);
         graphics.setColour(sequencerControlsEnabled
-            ? knobLabelColour : knobLabelColour.darker(0.48f));
+            ? labelColour : labelColour.darker(0.48f));
         graphics.setFont(juce::FontOptions(10.5f, juce::Font::bold));
         graphics.drawText("RATE", 243, 11, 60, 13,
                           juce::Justification::centred);
@@ -2605,7 +2667,8 @@ private:
     }
 
     AfterglowAudioProcessor& processor;
-    std::function<juce::Colour()> surroundColour;
+    std::function<void(juce::Graphics&, juce::Rectangle<float>)>
+        paintSurround;
     std::function<void(const juce::String&)> showHelp;
     LookAndFeel patternMenuLookAndFeel { true };
     StepGrid grid;
@@ -2722,8 +2785,12 @@ public:
             const bool armed = target.parameterId == armedParameterId;
             const int cc = editor.processor.getMidiCcForParameter(
                 target.parameterId);
-            const auto colour = armed ? juce::Colour(0xffffd46a)
-                                      : juce::Colour(0xff69bfff);
+            const auto& palette = editor.processor.componentPalette();
+            const auto colour = armed
+                ? afterglowTheme::colour(
+                    palette, afterglowTheme::learnArmed)
+                : afterglowTheme::colour(
+                    palette, afterglowTheme::learnOutline);
             graphics.setColour(colour.withAlpha(
                 cc >= 0 || armed ? 1.0f : 0.7f));
             if (target.round)
@@ -2736,9 +2803,11 @@ public:
                 const auto badge = juce::Rectangle<float>(22.0f, 12.0f)
                     .withCentre({ target.bounds.getCentreX(),
                                   target.bounds.getBottom() - 3.0f });
-                graphics.setColour(juce::Colour(0xff316b9f));
+                graphics.setColour(afterglowTheme::colour(
+                    palette, afterglowTheme::learnBadge));
                 graphics.fillRoundedRectangle(badge, 3.0f);
-                graphics.setColour(juce::Colour(0xffa8d8ff));
+                graphics.setColour(afterglowTheme::colour(
+                    palette, afterglowTheme::learnBadgeBorder));
                 graphics.drawRoundedRectangle(badge, 3.0f, 0.8f);
                 graphics.setColour(juce::Colours::white);
                 graphics.setFont(juce::Font(juce::FontOptions(
@@ -2971,9 +3040,16 @@ void AfterglowAudioProcessorEditor::ParameterDragLabel::setTargetAppearance(
 
     targetAssigned = assigned;
     targetAccent = accent;
-    setColour(juce::Label::textColourId,
-              targetAssigned ? targetAccent : knobLabelColour);
+    refreshThemeColour();
     repaint();
+}
+
+void AfterglowAudioProcessorEditor::ParameterDragLabel::refreshThemeColour()
+{
+    setColour(juce::Label::textColourId,
+              targetAssigned ? targetAccent
+                             : afterglowTheme::ink(
+                                   *this, knobLabelColour));
 }
 
 void AfterglowAudioProcessorEditor::ParameterDragLabel::paint(
@@ -2990,7 +3066,9 @@ void AfterglowAudioProcessorEditor::ParameterDragLabel::paint(
         return;
     }
 
-    auto colour = targetAssigned ? targetAccent : knobLabelColour;
+    auto colour = targetAssigned ? targetAccent
+                                 : afterglowTheme::ink(
+                                       *this, knobLabelColour);
     if (! isEnabled())
         colour = colour.darker(0.42f);
 
@@ -3062,6 +3140,24 @@ AfterglowAudioProcessorEditor::LookAndFeel::LookAndFeel(
               knobValueColour);
 }
 
+void AfterglowAudioProcessorEditor::LookAndFeel::setThemePalette(
+    const afterglowTheme::Palette& palette)
+{
+    componentPalette = &palette;
+    setColour(juce::Slider::textBoxTextColourId,
+              afterglowTheme::colour(palette, afterglowTheme::value));
+    setColour(juce::PopupMenu::backgroundColourId,
+              afterglowTheme::colour(palette,
+                                     afterglowTheme::menuBackground));
+    setColour(juce::PopupMenu::textColourId,
+              afterglowTheme::colour(palette, afterglowTheme::value));
+    setColour(juce::PopupMenu::highlightedBackgroundColourId,
+              afterglowTheme::colour(palette,
+                                     afterglowTheme::menuHighlight));
+    setColour(juce::PopupMenu::highlightedTextColourId,
+              afterglowTheme::colour(palette, afterglowTheme::value));
+}
+
 juce::Font AfterglowAudioProcessorEditor::LookAndFeel::getPopupMenuFont()
 {
     auto font = juce::LookAndFeel_V4::getPopupMenuFont();
@@ -3099,10 +3195,16 @@ void AfterglowAudioProcessorEditor::LookAndFeel::drawRotarySlider(
                                            static_cast<float>(y + height) * 0.5f);
     const auto angle = startAngle + position * (endAngle - startAngle);
     const bool enabled = slider.isEnabled();
-    const auto trackColour = enabled ? knobTrackColour : juce::Colour(0xff25292e);
-    const auto bodyColour = enabled ? knobBodyColour : juce::Colour(0xff202328);
-    auto indicatorColour = enabled ? slider.findColour(juce::Slider::rotarySliderFillColourId)
-                                   : juce::Colour(0xff555b63);
+    const auto trackColour = afterglowTheme::ink(
+        *this, enabled ? knobTrackColour : juce::Colour(0xff25292e));
+    const auto bodyColour = afterglowTheme::ink(
+        *this, enabled ? knobBodyColour : juce::Colour(0xff202328));
+    auto indicatorColour = enabled
+        ? afterglowTheme::ink(
+            *this, slider.findColour(
+                       juce::Slider::rotarySliderFillColourId))
+                                   : afterglowTheme::ink(
+                                       *this, juce::Colour(0xff555b63));
 
     if (enabled && slider.isMouseOverOrDragging())
         indicatorColour = indicatorColour.brighter(0.10f);
@@ -3179,8 +3281,10 @@ void AfterglowAudioProcessorEditor::LookAndFeel::drawLinearSlider(
 
     const bool enabled = slider.isEnabled();
     const auto accent = enabled
-        ? slider.findColour(juce::Slider::rotarySliderFillColourId)
-        : juce::Colour(0xff555b63);
+        ? afterglowTheme::ink(
+            *this, slider.findColour(
+                       juce::Slider::rotarySliderFillColourId))
+        : afterglowTheme::ink(*this, juce::Colour(0xff555b63));
     if (style == juce::Slider::LinearHorizontal)
     {
         const float left = static_cast<float>(x + 1);
@@ -3188,8 +3292,8 @@ void AfterglowAudioProcessorEditor::LookAndFeel::drawLinearSlider(
         const float centreX = 0.5f * (left + right);
         const float centreY = static_cast<float>(y + height / 2);
         graphics.setColour(enabled
-            ? juce::Colour(0xffb5bac0).withAlpha(0.86f)
-            : juce::Colour(0xff555b63).withAlpha(0.58f));
+            ? afterglowTheme::ink(*this, juce::Colour(0xffb5bac0)).withAlpha(0.86f)
+            : afterglowTheme::ink(*this, juce::Colour(0xff555b63)).withAlpha(0.58f));
         graphics.drawLine(left, centreY, right, centreY, 1.25f);
         graphics.drawLine(centreX, centreY - 4.0f,
                           centreX, centreY + 4.0f, 1.0f);
@@ -3205,14 +3309,14 @@ void AfterglowAudioProcessorEditor::LookAndFeel::drawLinearSlider(
     const float bottom = static_cast<float>(y + height - 1);
     const float centreY = 0.5f * (top + bottom);
     graphics.setColour(enabled
-        ? knobTrackColour.withAlpha(0.90f)
-        : juce::Colour(0xff555b63).withAlpha(0.58f));
+        ? afterglowTheme::ink(*this, knobTrackColour).withAlpha(0.90f)
+        : afterglowTheme::ink(*this, juce::Colour(0xff555b63)).withAlpha(0.58f));
     graphics.drawLine(centreX, top, centreX, bottom, 1.25f);
     graphics.setColour(accent.withAlpha(enabled ? 0.92f : 0.42f));
     graphics.drawLine(centreX, centreY, centreX, sliderPosition, 2.6f);
     graphics.setColour(enabled
-        ? knobTrackColour.withAlpha(0.90f)
-        : juce::Colour(0xff555b63).withAlpha(0.58f));
+        ? afterglowTheme::ink(*this, knobTrackColour).withAlpha(0.90f)
+        : afterglowTheme::ink(*this, juce::Colour(0xff555b63)).withAlpha(0.58f));
     graphics.drawLine(centreX - 4.0f, centreY,
                       centreX + 4.0f, centreY, 1.0f);
     graphics.setColour(accent);
@@ -3233,6 +3337,8 @@ void AfterglowAudioProcessorEditor::LookAndFeel::drawToggleButton(
         button.getProperties().getWithDefault("snowflakeIcon", false));
     const bool listIcon = static_cast<bool>(
         button.getProperties().getWithDefault("listIcon", false));
+    const bool themeGearIcon = static_cast<bool>(
+        button.getProperties().getWithDefault("themeGearIcon", false));
     const int presetArrowDirection = static_cast<int>(
         button.getProperties().getWithDefault("presetArrowDirection", 0));
     const bool saveIcon = static_cast<bool>(
@@ -3255,51 +3361,79 @@ void AfterglowAudioProcessorEditor::LookAndFeel::drawToggleButton(
         button.getProperties().getWithDefault("standardTextButton", false));
     const bool outlinedActiveStyle = static_cast<bool>(
         button.getProperties().getWithDefault("outlinedActiveStyle", false));
+    const bool yellowActive = static_cast<bool>(
+        button.getProperties().getWithDefault("yellowActive", false));
     const bool invisibleButton = static_cast<bool>(
         button.getProperties().getWithDefault("invisibleButton", false));
     if (invisibleButton)
         return;
     const bool active = button.getToggleState();
     const bool enabled = button.isEnabled();
-    auto activeColour = ledOnly ? juce::Colour(0xffff9363) : controlAccentColour;
+    auto activeColour = ledOnly
+        ? afterglowTheme::ink(*this, juce::Colour(0xffff9363))
+        : afterglowTheme::ink(*this, controlAccentColour);
     const auto configuredColour = button.getProperties()
         .getWithDefault("activeColour", juce::var()).toString();
     if (configuredColour.isNotEmpty())
-        activeColour = juce::Colour::fromString(configuredColour);
+        activeColour = afterglowTheme::ink(
+            *this, juce::Colour::fromString(configuredColour));
 
     if (shouldDrawButtonAsHighlighted)
         activeColour = activeColour.brighter(0.10f);
     if (shouldDrawButtonAsDown)
         activeColour = activeColour.darker(0.15f);
 
-    if (snowflakeIcon || listIcon || presetArrowDirection != 0
+    if (snowflakeIcon || listIcon || themeGearIcon
+        || presetArrowDirection != 0
         || saveIcon || saveAsIcon || folderIcon || rangeLinkIcon
         || randomIcon || midiIcon || mixLockIcon || standardTextButton)
     {
         const auto buttonBounds = bounds.reduced(0.5f);
         if (! mixLockIcon)
         {
-            g.setColour(active && enabled && ! outlinedActiveStyle
-                            ? activeColour.darker(0.32f)
-                            : juce::Colour(0xff242a30));
+            g.setColour(active && enabled
+                            ? (yellowActive
+                                   ? afterglowTheme::ink(
+                                       *this, juce::Colour(0xff47432c))
+                                   : (! outlinedActiveStyle
+                                          ? activeColour.darker(0.32f)
+                                          : afterglowTheme::ink(
+                                              *this, juce::Colour(0xff242a30))))
+                            : afterglowTheme::ink(
+                                *this, juce::Colour(0xff242a30)));
             g.fillRoundedRectangle(buttonBounds, 3.0f);
-            g.setColour(active && enabled ? activeColour.brighter(0.12f)
+            g.setColour(active && enabled
+                            ? (yellowActive
+                                   ? afterglowTheme::ink(
+                                       *this, knobIndicatorColour)
+                                   : activeColour.brighter(0.12f))
                                          : (shouldDrawButtonAsHighlighted
-                                                ? knobLabelColour
-                                                : juce::Colour(0xff59616a)));
+                                                ? afterglowTheme::ink(
+                                                    *this, knobLabelColour)
+                                                : afterglowTheme::ink(
+                                                    *this, juce::Colour(0xff59616a))));
             g.drawRoundedRectangle(buttonBounds, 3.0f, 1.0f);
         }
 
         const auto iconColour = mixLockIcon
             ? (active && enabled ? activeColour
-                                 : juce::Colour(0xff69717b))
+                                 : afterglowTheme::ink(
+                                     *this, juce::Colour(0xff69717b)))
             : presetArrowDirection != 0
-            ? knobIndicatorColour.withAlpha(enabled ? 0.9f : 0.2f)
+            ? afterglowTheme::ink(*this, knobIndicatorColour)
+                  .withAlpha(enabled ? 0.9f : 0.2f)
             : (enabled
-                   ? (active ? (outlinedActiveStyle
-                                    ? activeColour : juce::Colours::white)
-                             : knobValueColour)
-                   : knobLabelColour.darker(0.45f));
+                   ? (active
+                          ? (yellowActive
+                                 ? afterglowTheme::ink(
+                                     *this, knobIndicatorColour)
+                                       .brighter(0.12f)
+                                 : (outlinedActiveStyle
+                                        ? activeColour
+                                        : juce::Colours::white))
+                          : afterglowTheme::ink(*this, knobValueColour))
+                   : afterglowTheme::ink(*this, knobLabelColour)
+                         .darker(0.45f));
         g.setColour(iconColour);
         if (mixLockIcon)
         {
@@ -3310,14 +3444,16 @@ void AfterglowAudioProcessorEditor::LookAndFeel::drawToggleButton(
                 .withCentre(centre.translated(0.0f, -2.0f));
             g.drawRoundedRectangle(shackle, 3.5f, 1.5f);
             g.fillRoundedRectangle(body, 1.5f);
-            g.setColour(juce::Colour(0xff242a30));
+            g.setColour(afterglowTheme::ink(
+                *this, juce::Colour(0xff242a30)));
             g.fillEllipse(centre.x - 1.0f, centre.y + 1.0f,
                           2.0f, 2.0f);
         }
         else if (midiIcon)
         {
             afterglow::artwork::drawMidiLearnIcon(
-                g, bounds, knobLabelColour);
+                g, bounds,
+                afterglowTheme::ink(*this, knobLabelColour));
         }
         else if (randomIcon)
         {
@@ -3375,6 +3511,10 @@ void AfterglowAudioProcessorEditor::LookAndFeel::drawToggleButton(
             }
             g.fillEllipse(centre.x - 1.25f, centre.y - 1.25f, 2.5f, 2.5f);
         }
+        else if (themeGearIcon)
+        {
+            afterglowTheme::drawGearIcon(g, bounds);
+        }
         else if (listIcon)
         {
             const float left = bounds.getX() + bounds.getWidth() * 0.26f;
@@ -3431,7 +3571,8 @@ void AfterglowAudioProcessorEditor::LookAndFeel::drawToggleButton(
             g.drawRoundedRectangle(icon, 1.5f, 1.4f);
             g.fillRect(icon.getX() + 3.0f, icon.getY(),
                        icon.getWidth() - 6.0f, 5.0f);
-            g.setColour(juce::Colour(0xff242a30));
+            g.setColour(afterglowTheme::ink(
+                *this, juce::Colour(0xff242a30)));
             g.fillRect(icon.getX() + 5.0f, icon.getY() + 1.0f,
                        icon.getWidth() - 9.0f, 3.0f);
             g.setColour(iconColour);
@@ -3490,19 +3631,27 @@ void AfterglowAudioProcessorEditor::LookAndFeel::drawToggleButton(
     {
         const auto disabledActiveColour = activeColour.darker(0.72f);
         g.setColour(enabled
-            ? (active ? activeColour : juce::Colour(0xff343940))
-            : (active ? disabledActiveColour : juce::Colour(0xff282c31)));
+            ? (active ? activeColour : afterglowTheme::ink(
+                  *this, juce::Colour(0xff343940)))
+            : (active ? disabledActiveColour : afterglowTheme::ink(
+                  *this, juce::Colour(0xff282c31))));
         g.fillEllipse(ledBounds);
         g.setColour(enabled
-            ? (active ? activeColour.brighter(0.30f) : juce::Colour(0xff596069))
+            ? (active ? activeColour.brighter(0.30f)
+                      : afterglowTheme::ink(
+                          *this, juce::Colour(0xff596069)))
             : (active ? disabledActiveColour.brighter(0.12f)
-                      : juce::Colour(0xff41474e)));
+                      : afterglowTheme::ink(
+                          *this, juce::Colour(0xff41474e))));
         g.drawEllipse(ledBounds, 1.0f);
         if (button.getButtonText().isNotEmpty())
         {
             g.setColour(enabled
-                ? (active ? juce::Colour(0xff17201b) : knobValueColour)
-                : knobValueColour.darker(0.45f));
+                ? (active ? afterglowTheme::ink(
+                      *this, juce::Colour(0xff17201b))
+                          : afterglowTheme::ink(*this, knobValueColour))
+                : afterglowTheme::ink(*this, knobValueColour)
+                      .darker(0.45f));
             g.setFont(juce::Font(juce::FontOptions(8.0f, juce::Font::bold)));
             g.drawText(button.getButtonText(), ledBounds.toNearestInt(),
                        juce::Justification::centred, false);
@@ -3512,9 +3661,11 @@ void AfterglowAudioProcessorEditor::LookAndFeel::drawToggleButton(
 
     if (ledOnly)
     {
-        g.setColour(juce::Colour(0xff24282e));
+        g.setColour(afterglowTheme::ink(
+            *this, juce::Colour(0xff24282e)));
         g.fillEllipse(ledBounds);
-        g.setColour(active ? activeColour : juce::Colour(0xff69717b));
+        g.setColour(active ? activeColour : afterglowTheme::ink(
+            *this, juce::Colour(0xff69717b)));
         g.drawEllipse(ledBounds, 1.0f);
 
         const float iconRadius = diameter * 0.285f;
@@ -3532,14 +3683,17 @@ void AfterglowAudioProcessorEditor::LookAndFeel::drawToggleButton(
         return;
     }
 
-    g.setColour(active ? activeColour : juce::Colour(0xff343940));
+    g.setColour(active ? activeColour : afterglowTheme::ink(
+        *this, juce::Colour(0xff343940)));
     g.fillEllipse(ledBounds);
-    g.setColour(active ? activeColour.brighter(0.30f) : juce::Colour(0xff596069));
+    g.setColour(active ? activeColour.brighter(0.30f)
+                       : afterglowTheme::ink(
+                           *this, juce::Colour(0xff596069)));
     g.drawEllipse(ledBounds, 1.0f);
 
     g.setColour(button.isEnabled()
         ? button.findColour(juce::ToggleButton::textColourId)
-        : knobLabelColour.darker(0.35f));
+        : afterglowTheme::ink(*this, knobLabelColour).darker(0.35f));
     g.setFont(toggleFont);
     const int textX = juce::roundToInt(fixedLedCentreX >= 0.0f
         ? centre.x + diameter * 0.5f + 5.0f
@@ -3595,7 +3749,8 @@ getIdealPopupMenuSectionHeaderSizeWithOptions(
 void AfterglowAudioProcessorEditor::LookAndFeel::drawPopupMenuBackground(
     juce::Graphics& g, int width, int height)
 {
-    g.fillAll(juce::Colour(0xff14181d));
+    g.fillAll(afterglowTheme::ink(
+        *this, juce::Colour(0xff14181d)));
     g.setColour(popupBorderColour);
     g.drawRect(0, 0, width, height, 2);
 }
@@ -3631,6 +3786,7 @@ AfterglowAudioProcessorEditor::AfterglowAudioProcessorEditor(AfterglowAudioProce
     }
     logoImage = juce::ImageFileFormat::loadFrom(
         BinaryData::logo_png, static_cast<size_t>(BinaryData::logo_pngSize));
+    lookAndFeel.setThemePalette(processor.componentPalette());
     setLookAndFeel(&lookAndFeel);
     addAndMakeVisible(content);
     content.addMouseListener(this, true);
@@ -3643,7 +3799,8 @@ AfterglowAudioProcessorEditor::AfterglowAudioProcessorEditor(AfterglowAudioProce
         "Click the Afterglow logo to choose a GUI zoom factor from 75% to 300%");
     logoMenuButton.onClick = [this] { showLogoZoomMenu(); };
     content.addAndMakeVisible(logoMenuButton);
-    versionLabel.setText("v1.92.3", juce::dontSendNotification);
+    versionLabel.setText("v" + juce::String(JucePlugin_VersionString),
+                         juce::dontSendNotification);
     versionLabel.setJustificationType(juce::Justification::centred);
     versionLabel.setColour(juce::Label::textColourId, knobIndicatorColour);
     versionLabel.setFont(juce::Font(juce::FontOptions(8.5f, juce::Font::bold)));
@@ -3933,7 +4090,42 @@ AfterglowAudioProcessorEditor::AfterglowAudioProcessorEditor(AfterglowAudioProce
         information.setText("THEME\nTurn clockwise for full mode colour; at maximum the colour strip blends into the surround.",
             juce::dontSendNotification);
         repaint();
+        if (sequencerPanel != nullptr)
+            sequencerPanel->repaint();
     };
+
+    componentThemeEditor
+        = std::make_unique<afterglowTheme::ComponentThemeEditor>(
+            *this, processor.componentPalette(),
+            processor.componentThemeFile(),
+            processor.componentThemeSettings(),
+            [this] { refreshComponentTheme(); },
+            [this](const juce::String& message)
+            {
+                information.setText(message,
+                                    juce::dontSendNotification);
+            },
+            [this](bool visible)
+            {
+                componentThemeButton.setToggleState(
+                    visible, juce::dontSendNotification);
+            });
+    componentThemeButton.setName("Theme Editor");
+    componentThemeButton.setTooltip(
+        "Customise and share the component colour palette");
+    componentThemeButton.setMouseCursor(
+        juce::MouseCursor::PointingHandCursor);
+    componentThemeButton.getProperties().set("themeGearIcon", true);
+    componentThemeButton.getProperties().set("yellowActive", true);
+    componentThemeButton.getProperties().set(
+        "activeColour", presetAccentColour.toString());
+    componentThemeButton.setClickingTogglesState(false);
+    componentThemeButton.onClick = [this]
+    {
+        componentThemeEditor->show(
+            ! componentThemeEditor->isVisible());
+    };
+    content.addAndMakeVisible(componentThemeButton);
 
     browserMixDial = addDial(
         "mix", "MIX",
@@ -4386,7 +4578,11 @@ AfterglowAudioProcessorEditor::AfterglowAudioProcessorEditor(AfterglowAudioProce
                 juce::dontSendNotification);
     };
 
-    information.setText("AFTERGLOW 1.92.3 | Drag a parameter label onto the sequencer target list\nSEQ opens or closes the modulation panel without disturbing the delay layout.", juce::dontSendNotification);
+    information.setText(
+        "AFTERGLOW " + juce::String(JucePlugin_VersionString)
+            + " | Drag a parameter label onto the sequencer target list\n"
+              "SEQ opens or closes the modulation panel without disturbing the delay layout.",
+        juce::dontSendNotification);
     information.setColour(juce::Label::textColourId, juce::Colours::lightgrey);
     information.setJustificationType(juce::Justification::centredLeft);
     information.setFont(juce::FontOptions(11.5f));
@@ -4395,20 +4591,16 @@ AfterglowAudioProcessorEditor::AfterglowAudioProcessorEditor(AfterglowAudioProce
 
     sequencerPanel = std::make_unique<SequencerPanel>(
         processor, lookAndFeel,
-        [this]
+        [this](juce::Graphics& graphics,
+               juce::Rectangle<float> area)
         {
-            const float amount = themeDial != nullptr
-                ? juce::jlimit(0.0f, 1.0f,
-                    static_cast<float>(themeDial->slider.getValue() * 0.01))
-                : 1.0f;
-            return juce::Colour(0xff24292f).interpolatedWith(
-                modeColourForId(modeBox.getSelectedId()), amount);
+            paintPanelSurround(
+                graphics, area,
+                static_cast<float>(collapsedDesignHeight));
         },
         [this]
         {
-            // The target Depth arcs follow the same un-faded mode accent as
-            // the horizontal Theme colour bar.
-            return modeColourForId(modeBox.getSelectedId());
+            return colourBarColour();
         },
         [this](const juce::String& helpText)
         {
@@ -4548,6 +4740,7 @@ AfterglowAudioProcessorEditor::AfterglowAudioProcessorEditor(AfterglowAudioProce
     updateTimeControlState();
     updateModeControlState();
     updatePresetNavigationDisplay();
+    refreshComponentTheme();
     setResizable(true, true);
     updateEditorResizeLimits();
     const float scale = static_cast<float>(processor.getEditorZoomPercent())
@@ -4566,6 +4759,7 @@ AfterglowAudioProcessorEditor::~AfterglowAudioProcessorEditor()
 {
     closingEditor = true;
     stopTimer();
+    componentThemeEditor.reset();
     if (zoomMenuOpen)
         juce::PopupMenu::dismissAllActiveMenus();
     presetFileChooser.reset();
@@ -4775,6 +4969,124 @@ bool AfterglowAudioProcessorEditor::restoreDialFromSavedState(Dial& dial)
     return true;
 }
 
+void AfterglowAudioProcessorEditor::refreshComponentTheme()
+{
+    const auto& palette = processor.componentPalette();
+    lookAndFeel.setThemePalette(palette);
+    lookAndFeel.setPopupBorderColour(themeAccent());
+    if (sequencerPanel != nullptr)
+        sequencerPanel->refreshComponentTheme(palette);
+
+    const auto apply = [&](const auto& self,
+                           juce::Component& component) -> void
+    {
+        const auto update = [&](int colourId)
+        {
+            if (! component.isColourSpecified(colourId))
+                return;
+            const juce::Identifier key(
+                "themeFactory_" + juce::String(colourId));
+            auto& properties = component.getProperties();
+            if (! properties.contains(key))
+                properties.set(
+                    key, component.findColour(colourId).toString());
+            const auto base = juce::Colour::fromString(
+                properties[key].toString());
+            component.setColour(
+                colourId,
+                afterglowTheme::mapColour(palette, base));
+        };
+
+        if (auto* label
+                = dynamic_cast<ParameterDragLabel*>(&component))
+            label->refreshThemeColour();
+        else if (dynamic_cast<juce::Label*>(&component) != nullptr)
+        {
+            update(juce::Label::textColourId);
+            update(juce::Label::backgroundColourId);
+            update(juce::Label::outlineColourId);
+        }
+
+        if (dynamic_cast<juce::Slider*>(&component) != nullptr)
+        {
+            update(juce::Slider::textBoxTextColourId);
+            update(juce::Slider::textBoxBackgroundColourId);
+            update(juce::Slider::textBoxOutlineColourId);
+        }
+        else if (dynamic_cast<juce::ComboBox*>(&component) != nullptr)
+        {
+            update(juce::ComboBox::backgroundColourId);
+            update(juce::ComboBox::textColourId);
+            update(juce::ComboBox::outlineColourId);
+            update(juce::ComboBox::arrowColourId);
+        }
+        else
+        {
+            if (dynamic_cast<juce::ToggleButton*>(&component) != nullptr)
+                update(juce::ToggleButton::textColourId);
+            if (dynamic_cast<juce::ListBox*>(&component) != nullptr)
+            {
+                update(juce::ListBox::backgroundColourId);
+                update(juce::ListBox::outlineColourId);
+            }
+            else if (dynamic_cast<juce::TreeView*>(&component) != nullptr)
+            {
+                update(juce::TreeView::backgroundColourId);
+                update(juce::TreeView::linesColourId);
+            }
+            else
+                for (int index = 0;
+                     index < component.getNumChildComponents(); ++index)
+                    self(self, *component.getChildComponent(index));
+        }
+        component.repaint();
+    };
+    apply(apply, content);
+    repaint();
+}
+
+juce::Colour AfterglowAudioProcessorEditor::themeAccent() const
+{
+    return afterglowTheme::resolve(
+        processor.componentPalette(), afterglowTheme::effectAccent,
+        modeColourForId(modeBox.getSelectedId()));
+}
+
+juce::Colour AfterglowAudioProcessorEditor::colourBarColour() const
+{
+    return afterglowTheme::resolve(
+        processor.componentPalette(), afterglowTheme::effectTop,
+        modeColourForId(modeBox.getSelectedId()));
+}
+
+void AfterglowAudioProcessorEditor::paintPanelSurround(
+    juce::Graphics& graphics, juce::Rectangle<float> area,
+    float globalY) const
+{
+    const float amount = themeDial != nullptr
+        ? juce::jlimit(0.0f, 1.0f,
+            static_cast<float>(themeDial->slider.getValue() * 0.01))
+        : 1.0f;
+    const auto& palette = processor.componentPalette();
+    const auto centreTop = afterglowTheme::colour(
+        palette, afterglowTheme::surroundTop);
+    const auto centreBottom = afterglowTheme::colour(
+        palette, afterglowTheme::surroundBottom);
+    const auto rightTop = colourBarColour();
+    const auto rightBottom = afterglowTheme::resolve(
+        palette, afterglowTheme::effectBottom,
+        modeColourForId(modeBox.getSelectedId()));
+
+    graphics.setGradientFill(juce::ColourGradient(
+        centreTop.interpolatedWith(rightTop, amount),
+        0.0f, 52.0f - globalY,
+        centreBottom.interpolatedWith(rightBottom, amount),
+        0.0f,
+        static_cast<float>(expandedDesignHeight - 8) - globalY,
+        false));
+    graphics.fillRoundedRectangle(area, 12.0f);
+}
+
 void AfterglowAudioProcessorEditor::setFreezeActiveFromUi(bool active)
 {
     if (updatingFreezeControls)
@@ -4938,8 +5250,7 @@ void AfterglowAudioProcessorEditor::showLogoZoomMenu()
     constexpr std::array<int, 10> zoomChoices
         { 75, 100, 125, 150, 175, 200, 225, 250, 275, 300 };
     juce::PopupMenu menu;
-    lookAndFeel.setPopupBorderColour(
-        modeColourForId(modeBox.getSelectedId()));
+    lookAndFeel.setPopupBorderColour(themeAccent());
     menu.setLookAndFeel(&lookAndFeel);
     menu.addSectionHeader("GUI Zoom");
     for (const int percent : zoomChoices)
@@ -5270,7 +5581,7 @@ void AfterglowAudioProcessorEditor::showPresetContextMenu(
                         && ! favouritesViewSelected
                         && selectedPresetFolder.isDirectory());
     }
-    lookAndFeel.setPopupBorderColour(modeColourForId(modeBox.getSelectedId()));
+    lookAndFeel.setPopupBorderColour(themeAccent());
     const auto safeThis = juce::Component::SafePointer<
         AfterglowAudioProcessorEditor>(this);
     const auto destinationFolder = selectedPresetFolder;
@@ -5529,7 +5840,7 @@ void AfterglowAudioProcessorEditor::showPresetFolderContextMenu(
     menu.addItem(3, "Paste preset here",
                  ! favourites && copiedPresetFile.existsAsFile()
                     && folder.isDirectory());
-    lookAndFeel.setPopupBorderColour(modeColourForId(modeBox.getSelectedId()));
+    lookAndFeel.setPopupBorderColour(themeAccent());
     const auto safeThis = juce::Component::SafePointer<
         AfterglowAudioProcessorEditor>(this);
     menu.showMenuAsync(
@@ -5713,7 +6024,7 @@ void AfterglowAudioProcessorEditor::showPresetQuickMenu()
     juce::PopupMenu menu;
     menu.setLookAndFeel(&lookAndFeel);
     menu.addCustomItem(1, std::move(quickList), nullptr, "Preset list");
-    lookAndFeel.setPopupBorderColour(modeColourForId(modeBox.getSelectedId()));
+    lookAndFeel.setPopupBorderColour(themeAccent());
     menu.showMenuAsync(
         juce::PopupMenu::Options()
             .withTargetComponent(&currentPresetLabel)
@@ -5747,7 +6058,8 @@ void AfterglowAudioProcessorEditor::paintListBoxItem(
                              && column == selectedPresetBrowserColumn;
         if (isSelected)
         {
-            g.setColour(presetAccentColour.withAlpha(0.30f));
+            g.setColour(afterglowTheme::ink(
+                *this, presetAccentColour).withAlpha(0.30f));
             g.fillRoundedRectangle(static_cast<float>(cellX + 2), 1.0f,
                                    static_cast<float>(cellWidth - 4),
                                    static_cast<float>(height - 2), 3.0f);
@@ -5755,12 +6067,16 @@ void AfterglowAudioProcessorEditor::paintListBoxItem(
 
         const bool isCurrent = file == currentPresetFile;
         const bool isFavourite = isPresetFavourite(file);
-        g.setColour(isFavourite ? knobIndicatorColour
-                                : knobLabelColour.darker(0.25f));
+        g.setColour(isFavourite
+            ? afterglowTheme::ink(*this, knobIndicatorColour)
+            : afterglowTheme::ink(*this, knobLabelColour)
+                  .darker(0.25f));
         g.fillPath(makeStarPath({ static_cast<float>(cellX + 7),
                                  static_cast<float>(height) * 0.5f - 5.0f,
                                  10.0f, 10.0f }));
-        g.setColour(isCurrent ? knobIndicatorColour : knobValueColour);
+        g.setColour(isCurrent
+            ? afterglowTheme::ink(*this, knobIndicatorColour)
+            : afterglowTheme::ink(*this, knobValueColour));
         g.setFont(juce::Font(juce::FontOptions(
             11.0f, isCurrent ? juce::Font::bold : juce::Font::plain)));
         g.drawFittedText(file.getFileNameWithoutExtension(), cellX + 24, 0,
@@ -5768,7 +6084,8 @@ void AfterglowAudioProcessorEditor::paintListBoxItem(
                          juce::Justification::centredLeft, 1);
         if (isCurrent)
         {
-            g.setColour(knobIndicatorColour);
+            g.setColour(afterglowTheme::ink(
+                *this, knobIndicatorColour));
             g.fillEllipse(static_cast<float>(cellX + cellWidth - 18),
                           static_cast<float>(height) * 0.5f - 3.0f,
                           6.0f, 6.0f);
@@ -6296,8 +6613,10 @@ void AfterglowAudioProcessorEditor::updateModeControlState()
     echoOffsetLabel.setEnabled(echoOffsetEnabled);
     echoOffsetLabel.setColour(
         juce::Label::textColourId,
-        echoOffsetEnabled ? knobLabelColour
-                          : knobLabelColour.darker(0.45f));
+        echoOffsetEnabled
+            ? afterglowTheme::ink(*this, knobLabelColour)
+            : afterglowTheme::ink(*this, knobLabelColour)
+                  .darker(0.45f));
     const auto attachDial = [this](Dial* dial, const char* parameterId,
                                    const char* label,
                                    const juce::String& help,
@@ -6526,14 +6845,15 @@ void AfterglowAudioProcessorEditor::updateModeControlState()
         information.setText("MODE: DIGITAL | Clean, stable repeats with click-resistant time changes\nAGE reduces floating-converter bit depth without adding analogue drift or wear.",
                             juce::dontSendNotification);
 
-    lookAndFeel.setPopupBorderColour(modeColourForId(selectedMode));
+    lookAndFeel.setPopupBorderColour(themeAccent());
     repaint();
 }
 
 void AfterglowAudioProcessorEditor::paint(juce::Graphics& g)
 {
     const int designHeight = activeDesignHeight();
-    g.fillAll(juce::Colour(0xff1b2026));
+    g.fillAll(afterglowTheme::colour(
+        processor.componentPalette(), afterglowTheme::background));
     const float scale = juce::jmin(
         static_cast<float>(getWidth()) / static_cast<float>(designWidth),
         static_cast<float>(getHeight()) / static_cast<float>(designHeight));
@@ -6544,31 +6864,27 @@ void AfterglowAudioProcessorEditor::paint(juce::Graphics& g)
     g.saveState();
     g.addTransform(juce::AffineTransform::scale(scale).translated(offsetX, offsetY));
 
-    const auto modeColour = modeColourForId(modeBox.getSelectedId());
+    paintPanelSurround(
+        g, { 8.0f, 52.0f,
+             static_cast<float>(designWidth - 16), 216.0f },
+        0.0f);
 
-    const float fullColourAmount = themeDial != nullptr
-                                 ? juce::jlimit(0.0f, 1.0f,
-                                     static_cast<float>(themeDial->slider.getValue() * 0.01))
-                                 : 1.0f;
-    const auto darkSurroundColour = juce::Colour(0xff24292f);
-    const auto surroundColour = darkSurroundColour.interpolatedWith(
-        modeColour, fullColourAmount);
-    g.setColour(surroundColour);
-    g.fillRoundedRectangle(8.0f, 52.0f,
-                           static_cast<float>(designWidth - 16), 216.0f, 12.0f);
-
-    const auto drawControlPanel = [&g](float x, float y, float width, float height)
+    const auto drawControlPanel = [this, &g](
+                                      float x, float y,
+                                      float width, float height)
     {
-        g.setColour(juce::Colour(0xff171b20));
+        g.setColour(afterglowTheme::colour(
+            processor.componentPalette(),
+            afterglowTheme::mainPanelBackground));
         g.fillRoundedRectangle(x, y, width, height, 8.0f);
-        g.setColour(knobTrackColour);
+        g.setColour(afterglowTheme::ink(*this, knobTrackColour));
         g.drawRoundedRectangle(x, y, width, height, 8.0f, 1.0f);
     };
 
     if (presetBrowserOpen)
     {
         drawControlPanel(18.0f, 62.0f, 890.0f, 196.0f);
-        g.setColour(knobTrackColour);
+        g.setColour(afterglowTheme::ink(*this, knobTrackColour));
         g.drawLine(288.0f, 70.0f, 288.0f, 250.0f, 1.0f);
     }
     else
@@ -6586,17 +6902,17 @@ void AfterglowAudioProcessorEditor::paint(juce::Graphics& g)
 
     const juce::Rectangle<float> modeStrip(
         18.0f, 53.0f, static_cast<float>(designWidth - 36), 7.0f);
-    g.setColour(modeColour);
+    g.setColour(colourBarColour());
     g.fillRoundedRectangle(modeStrip, 3.5f);
 
-    const auto drawTimingGroup = [&g](const juce::String& text, float y,
+    const auto drawTimingGroup = [this, &g](const juce::String& text, float y,
                                       float leftCentre, float rightCentre)
     {
         const float centre = (leftCentre + rightCentre) * 0.5f;
         const float titleWidth = text.containsChar('|') ? 62.0f : 42.0f;
         constexpr float channelWidth = 12.0f;
 
-        g.setColour(knobTrackColour);
+        g.setColour(afterglowTheme::ink(*this, knobTrackColour));
         const float leftLineStart = leftCentre + channelWidth * 0.65f;
         const float leftLineEnd = centre - titleWidth * 0.5f - 3.0f;
         const float rightLineStart = centre + titleWidth * 0.5f + 3.0f;
@@ -6605,7 +6921,7 @@ void AfterglowAudioProcessorEditor::paint(juce::Graphics& g)
             g.drawLine(leftLineStart, y, leftLineEnd, y, 1.0f);
         if (rightLineEnd > rightLineStart)
             g.drawLine(rightLineStart, y, rightLineEnd, y, 1.0f);
-        g.setColour(knobLabelColour);
+        g.setColour(afterglowTheme::ink(*this, knobLabelColour));
         g.setFont(juce::Font(juce::FontOptions(10.5f, juce::Font::bold)));
         g.drawText(text, juce::roundToInt(centre - titleWidth * 0.5f),
                    juce::roundToInt(y - 7.0f), juce::roundToInt(titleWidth), 14,
@@ -6616,7 +6932,7 @@ void AfterglowAudioProcessorEditor::paint(juce::Graphics& g)
     {
         if (modeBox.getSelectedId() != 20)
         {
-            g.setColour(knobLabelColour);
+            g.setColour(afterglowTheme::ink(*this, knobLabelColour));
             g.setFont(juce::Font(juce::FontOptions(7.6f, juce::Font::bold)));
             g.drawText("MULTI", 151, 211, 36, 12,
                        juce::Justification::centredRight);
@@ -6633,10 +6949,10 @@ void AfterglowAudioProcessorEditor::paint(juce::Graphics& g)
                 : (leftSynced ? "NOTE | TIME" : "TIME | NOTE");
             drawTimingGroup(timingTitle, 72.0f, 72.0f, 152.0f);
 
-            g.setColour(knobTrackColour);
+            g.setColour(afterglowTheme::ink(*this, knobTrackColour));
             g.drawLine(79.0f, 150.0f, 84.0f, 150.0f, 1.0f);
             g.drawLine(140.0f, 150.0f, 145.0f, 150.0f, 1.0f);
-            g.setColour(knobLabelColour);
+            g.setColour(afterglowTheme::ink(*this, knobLabelColour));
             g.setFont(juce::Font(juce::FontOptions(8.8f, juce::Font::bold)));
             g.drawText("TEMPO SYNC", 84, 143, 56, 14,
                        juce::Justification::centred);
@@ -6771,10 +7087,15 @@ void AfterglowAudioProcessorEditor::resized()
     freezeButton.setBounds(516, 13, 26, 26);
     freezeModeButton.setBounds(546, 17, 18, 18);
     freezeModeLabel.setBounds(563, 15, 64, 20);
-    currentPresetLabel.setBounds(632, 13, 94, 26);
-    previousPresetButton.setBounds(726, 13, 21, 26);
-    nextPresetButton.setBounds(747, 13, 21, 26);
-    presetBrowserButton.setBounds(774, 13, 26, 26);
+    currentPresetLabel.setBounds(632, 13, 76, 26);
+    previousPresetButton.setBounds(708, 13, 21, 26);
+    nextPresetButton.setBounds(729, 13, 21, 26);
+    presetBrowserButton.setBounds(756, 13, 26, 26);
+    componentThemeButton.setBounds(
+        presetBrowserButton.getRight() + 6,
+        presetBrowserButton.getY(),
+        presetBrowserButton.getWidth(),
+        presetBrowserButton.getHeight());
     linkButton.setBounds(30, 176, 84, 24);
     pingPongButton.setBounds(110, 176, 84, 24);
     syncLeftButton.setBounds(63, 141, 18, 18);
@@ -6841,6 +7162,13 @@ void AfterglowAudioProcessorEditor::resized()
 
 void AfterglowAudioProcessorEditor::timerCallback()
 {
+    if (componentThemeEditor != nullptr)
+        componentThemeEditor->setExternalDialogActive(
+            presetFileChooser != nullptr
+            || presetOverwriteWindow != nullptr
+            || presetFolderNameWindow != nullptr
+            || (sequencerPanel != nullptr
+                && sequencerPanel->isSequenceChooserActive()));
     const bool leftKeyDown = isShowing()
         && juce::KeyPress::isKeyCurrentlyDown(juce::KeyPress::leftKey);
     const bool rightKeyDown = isShowing()

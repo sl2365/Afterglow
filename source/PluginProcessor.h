@@ -2,6 +2,7 @@
 
 #include <JuceHeader.h>
 #include "AfterglowSequencer.h"
+#include "ThemePalette.h"
 #include <array>
 #include <optional>
 
@@ -62,6 +63,20 @@ public:
         editorZoomPercent.store(juce::jlimit(75, 300, percent),
                                 std::memory_order_relaxed);
     }
+    // Message-thread-only component palette, never serialized with host or
+    // effect-preset state.
+    afterglowTheme::Palette& componentPalette() noexcept
+    {
+        return componentColours;
+    }
+    juce::File& componentThemeFile() noexcept
+    {
+        return associatedThemeFile;
+    }
+    const juce::File& componentThemeSettings() const noexcept
+    {
+        return themeSettings;
+    }
     bool isSequencerColourLocked() const;
     bool toggleSequencerColourLock();
     void refreshUserSequences();
@@ -96,6 +111,10 @@ public:
     void saveMidiMappingsIfNeeded();
 
 private:
+    afterglowTheme::Palette componentColours
+        = afterglowTheme::factoryPalette();
+    juce::File associatedThemeFile;
+    juce::File themeSettings;
     static constexpr int stateSchemaVersion = 43;
     static constexpr int delayChannelCount = 2;
     static constexpr int delayModeCount = 21;

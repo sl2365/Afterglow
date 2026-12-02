@@ -431,6 +431,17 @@ AfterglowAudioProcessor::AfterglowAudioProcessor()
     parameters.state.setProperty("schemaVersion", stateSchemaVersion, nullptr);
     setSavedParameterState(parameters.copyState());
     getSettingsDirectory().createDirectory();
+    themeSettings = getSettingsDirectory();
+    if (themeSettings.createDirectory().failed()
+        || ! themeSettings.hasWriteAccess())
+        themeSettings = juce::File::getSpecialLocation(
+            juce::File::userApplicationDataDirectory)
+            .getChildFile("Dead Channel Audio")
+            .getChildFile(juce::String(JucePlugin_Name) + "_Data")
+            .getChildFile("Settings");
+    themeSettings.createDirectory();
+    afterglowTheme::readTheme(
+        themeSettings.getChildFile("Theme.xml"), componentColours);
     getPresetsDirectory().createDirectory();
     getSequencesDirectory().createDirectory();
     loadDefaultInterfacePreferences();
@@ -461,6 +472,10 @@ int AfterglowAudioProcessor::findParameterIndex(
 int AfterglowAudioProcessor::midiTargetIndexForId(
     const juce::String& targetId) const noexcept
 {
+    if (targetId == sequencerColourIds[0]
+        || targetId == sequencerColourIds[1]
+        || targetId == sequencerColourIds[2])
+        return unmappedMidiTarget;
     if (targetId == waveformMidiLearnId)
         return waveformMidiTarget;
     if (targetId == userWaveformMidiLearnId)
@@ -1009,11 +1024,6 @@ void AfterglowAudioProcessor::applyMidiLearnValue(
     if (! juce::approximatelyEqual(parameter->getValue(), snapped))
         parameter->setValueNotifyingHost(snapped);
 
-    const auto parameterId = midiTargetIdForIndex(targetIndex);
-    if (parameterId == sequencerColourIds[0]
-        || parameterId == sequencerColourIds[1]
-        || parameterId == sequencerColourIds[2])
-        (void) isSequencerColourLocked();
 }
 
 void AfterglowAudioProcessor::loadMidiMappings()

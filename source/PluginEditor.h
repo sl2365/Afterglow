@@ -1,6 +1,7 @@
 #pragma once
 #include "PluginProcessor.h"
 #include "CompactRadioStyle.h"
+#include "ComponentThemeEditor.h"
 #include <cmath>
 #include <functional>
 
@@ -153,6 +154,7 @@ private:
         bool dragHandleOnly = false;
         bool dragHandleRight = false;
         void setTargetAppearance(bool assigned, juce::Colour accent);
+        void refreshThemeColour();
         void paint(juce::Graphics&) override;
         void mouseDrag(const juce::MouseEvent&) override;
 
@@ -171,10 +173,16 @@ private:
     };
     class SequencerPanel;
     class MidiLearnOverlay;
-    class LookAndFeel final : public juce::LookAndFeel_V4
+    class LookAndFeel final : public juce::LookAndFeel_V4,
+                              public afterglowTheme::PaletteProvider
     {
     public:
         explicit LookAndFeel(bool compactPopupFont = false);
+        void setThemePalette(const afterglowTheme::Palette& palette);
+        const afterglowTheme::Palette& getThemePalette() const noexcept override
+        {
+            return *componentPalette;
+        }
         juce::Label* createSliderTextBox(juce::Slider&) override;
         juce::Font getPopupMenuFont() override;
         juce::Font getComboBoxFont(juce::ComboBox&) override;
@@ -208,6 +216,9 @@ private:
             return popupBorderColour;
         }
     private:
+        afterglowTheme::Palette initialPalette
+            = afterglowTheme::factoryPalette();
+        const afterglowTheme::Palette* componentPalette = &initialPalette;
         juce::Colour popupBorderColour { 0xff1479b8 };
         bool useCompactPopupFont = false;
     };
@@ -215,6 +226,9 @@ private:
     AfterglowAudioProcessor& processor;
     LookAndFeel lookAndFeel;
     juce::Component content;
+    juce::ToggleButton componentThemeButton;
+    std::unique_ptr<afterglowTheme::ComponentThemeEditor>
+        componentThemeEditor;
     std::vector<std::unique_ptr<Dial>> dials;
     std::vector<Dial*> modeDials;
     juce::ToggleButton twinTapeCharacterPageButton;
@@ -311,6 +325,11 @@ private:
     void updateTimeControlState();
     void updateModeControlState();
     void updateContextSensitiveHelp(int selectedMode);
+    juce::Colour themeAccent() const;
+    juce::Colour colourBarColour() const;
+    void refreshComponentTheme();
+    void paintPanelSurround(juce::Graphics&, juce::Rectangle<float>,
+                            float globalY) const;
     void setPresetBrowserOpen(bool);
     void updatePresetBrowserVisibility();
     void rebuildPresetFolderTree();

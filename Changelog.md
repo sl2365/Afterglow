@@ -1,5 +1,26 @@
 # Afterglow — Changelog
 
+## 1.93.1 — Theme Build Fix — 2 December 2026
+
+- Resolved the JUCE 9/MSVC overload ambiguity in the sequencer grid alpha call and explicitly captured the editor for the two themed timing-label colours. No DSP, layout or state changes.
+
+## 1.93.0 — Component Theme Editor — 2 December 2026
+
+### Added
+
+- Added the shared 26×26 gear button beside the preset browser and the 590×420 floating Theme Editor. Its 40 semantic colour roles cover the main interface, sequencer, preset browser, menus, MIDI Learn overlay, panel gradients and mode-colour roles without replacing the existing THEME or sequencer HSL controls.
+- Added live colour editing, per-role Copy/Paste, individual and complete factory resets, Set as Default, and portable `.theme` Load, Save and Save As with explicit overwrite confirmation.
+- Added separate main-control and sequencer-panel background roles, independent centre/right gradient endpoints, and a shared right-gradient-top role for the colour bar and sequencer target Depth rings.
+
+### Changed
+
+- Removed HUE, SAT and LUM from MIDI Learn. They no longer receive learn outlines, and obsolete saved CC mappings for those three destinations are ignored, while their ordinary adjustment, host automation, preset values and colour lock remain intact.
+- Component-theme defaults are stored separately in `Afterglow_Data/Settings/Theme.xml`; shareable theme files open in the sibling `Themes` folder. The palette remains instance-owned and is not written into effect presets or DAW state.
+
+### Preserved
+
+- Preserved all delay DSP, effect parameters, preset schema, the existing THEME surround amount, sequencer HSL behaviour, GUI zoom and unrelated MIDI Learn assignments.
+
 ## 1.92.3 — Absolute MIDI Nudge — 1 December 2026
 
 ### Changed
