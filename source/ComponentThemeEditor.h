@@ -4,6 +4,7 @@
 #include <functional>
 #include <memory>
 #include <cmath>
+#include <algorithm>
 
 namespace afterglowTheme
 {
@@ -42,11 +43,25 @@ public:
         setColour(juce::Slider::textBoxBackgroundColourId,colour(p,inset));
         setColour(juce::Slider::textBoxOutlineColourId,colour(p,border));
     }
-    juce::Font getPopupMenuFont() override { return juce::Font(juce::FontOptions(12.f)); }
+    juce::Font getPopupMenuFont() override { return juce::LookAndFeel_V4::getPopupMenuFont(); }
     void drawPopupMenuBackground(juce::Graphics& g,int w,int h) override
     { g.fillAll(colour(palette,inset)); g.setColour(colour(palette,accent)); g.drawRect(0,0,w,h,1); }
 private:
     Palette palette=factoryPalette();
+};
+// Keep the native colour selector layout and interaction; only redraw captions.
+class ThemeColourSelector final : public juce::ColourSelector
+{
+public:
+    explicit ThemeColourSelector(int flags) : juce::ColourSelector(flags) {}
+    void paint(juce::Graphics& g) override
+    {
+        g.fillAll(findColour(juce::ColourSelector::backgroundColourId));
+        for (int i=0; i<getNumChildComponents(); ++i)
+            if (auto* slider = dynamic_cast<juce::Slider*>(getChildComponent(i)); slider != nullptr && slider->isVisible())
+                textAt(g,slider->getName()+":",{0,slider->getY(),std::max(0,slider->getX()-8),slider->getHeight()},
+                       findColour(juce::ColourSelector::labelTextColourId),12.5f,true,juce::Justification::centredRight);
+    }
 };
 inline void drawGearIcon(juce::Graphics& g, juce::Rectangle<float> bounds)
 {
@@ -74,7 +89,7 @@ public:
     {
         look.update(palette); setLookAndFeel(&look);
         addAndMakeVisible(roleList); addAndMakeVisible(picker);
-        roleList.setModel(this); roleList.setRowHeight(24); roleList.setMultipleSelectionEnabled(false);
+        roleList.setModel(this); roleList.setRowHeight(26); roleList.setMultipleSelectionEnabled(false);
         roleList.updateContent(); roleList.selectRow(0);
         for(auto* b:{&resetOne,&resetAll,&saveDefault,&load,&save,&saveAs,&close}) addAndMakeVisible(*b);
         picker.addChangeListener(this);
@@ -148,9 +163,11 @@ private:
         if(!juce::isPositiveAndBelow(row,getNumRows())) return;
         const auto i=static_cast<std::size_t>(row);
         if(selectedRow) { g.setColour(colour(palette,accent).withAlpha(.20f)); g.fillRect(0,0,w,h); }
-        g.setColour(juce::Colour(palette[i])); g.fillRoundedRectangle(5.f,4.f,16.f,16.f,3.f);
-        g.setColour(colour(palette,border)); g.drawRoundedRectangle(5.f,4.f,16.f,16.f,3.f,1.f);
-        textAt(g,roles[i].title,{27,0,w-31,h},colour(palette,value),11.f,false,juce::Justification::centredLeft);
+        const auto swatchY=(static_cast<float>(h)-16.f)*.5f;
+        g.setColour(juce::Colour(palette[i])); g.fillRoundedRectangle(5.f,swatchY,16.f,16.f,3.f);
+        g.setColour(colour(palette,border)); g.drawRoundedRectangle(5.f,swatchY,16.f,16.f,3.f,1.f);
+        // Lift the caption by one design pixel for optical alignment.
+        textAt(g,roles[i].title,{27,-1,w-31,h},colour(palette,value),12.5f,true,juce::Justification::centredLeft);
     }
     void listBoxItemClicked(int row,const juce::MouseEvent& e) override
     {
@@ -235,7 +252,7 @@ private:
     juce::Component& anchor; Palette& palette; juce::File& themeFile; juce::File settingsDirectory;
     std::function<void()> onChanged; std::function<void(const juce::String&)> onStatus; std::function<void(bool)> onVisibility;
     ThemeLook look;
-    juce::ListBox roleList; juce::ColourSelector picker;
+    juce::ListBox roleList; ThemeColourSelector picker;
     std::optional<std::uint32_t> copiedColour;
     juce::TextButton resetOne{"Reset colour"},resetAll{"Reset all"},saveDefault{"Set as Default"},load{"Load"},save{"Save"},saveAs{"Save As"},close{"Close"};
     std::unique_ptr<juce::FileChooser> chooser; std::unique_ptr<juce::AlertWindow> overwriteWindow;

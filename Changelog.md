@@ -1,5 +1,9 @@
 # Afterglow — Changelog
 
+## 1.93.2 — Theme Editor legibility — 3 December 2026
+
+- Matched Template v0.1.34 Theme Editor typography: 26-pixel swatch rows, bold 12.5-pixel names and colour-selector captions, centred swatches and optically aligned labels, plus the native popup font. Palette roles, theme file format, other GUI controls and audio processing are unchanged.
+
 ## 1.93.1 — Theme Build Fix — 2 December 2026
 
 - Resolved the JUCE 9/MSVC overload ambiguity in the sequencer grid alpha call and explicitly captured the editor for the two themed timing-label colours. No DSP, layout or state changes.
