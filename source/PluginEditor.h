@@ -177,7 +177,8 @@ private:
                               public afterglowTheme::PaletteProvider
     {
     public:
-        explicit LookAndFeel(bool compactPopupFont = false);
+        explicit LookAndFeel(bool compactPopupFont = false,
+                             bool zoomPopup = false);
         void setThemePalette(const afterglowTheme::Palette& palette);
         const afterglowTheme::Palette& getThemePalette() const noexcept override
         {
@@ -221,10 +222,12 @@ private:
         const afterglowTheme::Palette* componentPalette = &initialPalette;
         juce::Colour popupBorderColour { 0xff1479b8 };
         bool useCompactPopupFont = false;
+        bool useZoomPopup = false;
     };
     class FolderTreeItem;
     AfterglowAudioProcessor& processor;
     LookAndFeel lookAndFeel;
+    LookAndFeel zoomLookAndFeel { false, true };
     juce::Component content;
     juce::ToggleButton componentThemeButton;
     std::unique_ptr<afterglowTheme::ComponentThemeEditor>
@@ -259,7 +262,6 @@ private:
     juce::ToggleButton freezeButton;
     std::unique_ptr<juce::ParameterAttachment> freezeAttachment;
     juce::ToggleButton freezeModeButton;
-    juce::Label freezeModeLabel;
     std::unique_ptr<juce::ParameterAttachment> freezeModeAttachment;
     dca::compactRadio::LedLabelToggle linkButton { "Link L/R" };
     std::unique_ptr<juce::ParameterAttachment> linkAttachment;
@@ -373,7 +375,6 @@ private:
     void returnKeyPressed(int) override;
     void selectedRowsChanged(int) override;
     void setFreezeActiveFromUi(bool active);
-    void updateFreezeModeDisplay();
     void timerCallback() override;
     void saveInterfaceSettings(bool setZoomDefault = false) const;
     bool closingEditor = false;

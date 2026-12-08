@@ -1,5 +1,28 @@
 # Afterglow — Changelog
 
+## 1.94.2 — Compact Freeze Mode — 8 December 2026
+
+- Replaced the separate Momentary/Toggle caption with Expanse's compact switch beside Freeze: `M` above an unlit LED for momentary and `T` above a green lit LED for toggle. The existing Freeze parameter and hold/latch behaviour are unchanged.
+
+## 1.94.1 — Radio Control Build Fix — 8 December 2026
+
+- Restored the text constructor required by the existing Link L/R and Ping-Pong LED controls after adopting the shared compact radio helper. This resolves MSVC C2665 in `PluginEditor.h` without changing their behaviour or the new Gate controls.
+
+## 1.94.0 — Shared Theme and Sequencer Controls — 8 December 2026
+
+- Theme Editor now scales with GUI zoom, accepts pasted six-digit RGB hex values in its native colour preview, lists XML themes recursively by folder, and saves the loaded theme directly with confirmation. Save As retains file selection and overwrite confirmation. Existing `.theme` files can be renamed to `.xml` because the contents are already XML.
+- The logo zoom menu matches the supplied Template dimensions and font, and its heading displays the actual current percentage while retaining the choice tick and Afterglow border colour. MIDI Learn icon follows the themed preset-icon colours.
+- Sequencer Host Sync, Animate and polarity LEDs use the shared smaller size. Gate mode uses four directly selectable compact amber radio options for Input, Wet, Feedback and Off, retaining the existing processing and parameter ID.
+- Freeze uses the supplied Expanse six-arm snowflake and blue active appearance. Delay DSP, preset schema, MIDI mapping IDs and other sound controls are unchanged.
+
+## 1.93.4 — Preset font warning — 4 December 2026
+
+- Renamed the local preset-display font variable to avoid hiding JUCE's `Label::font` member (MSVC C4458). Preset text and audio behaviour are unchanged.
+
+## 1.93.3 — Preset header readability — 3 December 2026
+
+- Shortened the distortion selector heading to `DIST`, shifted its box and Freeze controls 20 pixels left, and expanded the current-preset field from 76 to 96 pixels without moving the preset navigation or Theme Editor buttons. Long names now truncate with an ellipsis at their natural font width instead of compressing their characters. Preset selection, DSP and state are unchanged.
+
 ## 1.93.2 — Theme Editor legibility — 3 December 2026
 
 - Matched Template v0.1.34 Theme Editor typography: 26-pixel swatch rows, bold 12.5-pixel names and colour-selector captions, centred swatches and optically aligned labels, plus the native popup font. Palette roles, theme file format, other GUI controls and audio processing are unchanged.

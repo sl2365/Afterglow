@@ -1617,9 +1617,10 @@ public:
         addMouseListener(this, true);
         addAndMakeVisible(grid);
         addAndMakeVisible(targets);
-        const std::array<juce::Component*, 33> components
+        const std::array<juce::Component*, 36> components
         {{ &hostSync, &enabledButton, &bipolarButton,
-           &animateButton, &gateModeButton,
+           &animateButton, &gateModeButtons[0], &gateModeButtons[1],
+           &gateModeButtons[2], &gateModeButtons[3],
            &waveformBox, &userSequenceBox, &directionBox,
            &rateSlider, &startSlider, &endSlider, &attackSlider,
            &releaseSlider, &peakSlider, &moveSlider, &colourSlider,
@@ -1658,7 +1659,6 @@ public:
         enabledButton.setName("Sequencer On");
         bipolarButton.setName("Sequencer Polarity");
         animateButton.setName("Animate");
-        gateModeButton.setName("Gate Mode");
         waveformBox.setName("Waveform");
         userSequenceBox.setName("User Sequence");
         directionBox.setName("Direction");
@@ -1693,7 +1693,17 @@ public:
         midiTarget(directionBox, "sequencerDirection");
         midiTarget(shortGateSlider, "sequencerGateShortLength");
         midiTarget(longGateSlider, "sequencerGateLongLength");
-        midiTarget(gateModeButton, "sequencerGateMode");
+        const std::array<juce::String, 4> gateModeNames
+            { "INPUT", "WET", "FEEDBACK", "OFF" };
+        for (std::size_t i = 0; i < gateModeButtons.size(); ++i)
+        {
+            auto& button = gateModeButtons[i];
+            button.setButtonText(gateModeNames[i]);
+            button.setName("Gate Mode: " + gateModeNames[i]);
+            dca::compactRadio::configure(button);
+            button.setClickingTogglesState(false);
+            midiTarget(button, "sequencerGateMode");
+        }
         midiTarget(attackSlider, "sequencerAttack");
         midiTarget(releaseSlider, "sequencerRelease");
         midiTarget(peakSlider, "sequencerPeak");
@@ -1716,12 +1726,8 @@ public:
         bipolarButton.setClickingTogglesState(false);
         bipolarButton.setToggleState(true, juce::dontSendNotification);
         bipolarButton.getProperties().set("fixedLedCentreX", 10.0f);
-        gateModeButton.setClickingTogglesState(false);
-        gateModeButton.setToggleState(true, juce::dontSendNotification);
-        gateModeButton.getProperties().set("fixedLedCentreX", 10.0f);
-        gateModeButton.setColour(juce::ToggleButton::textColourId,
-                                 knobLabelColour);
-        gateModeButton.getProperties().set("sequencerLabelStyle", true);
+        for (auto* button : { &hostSync, &animateButton, &bipolarButton })
+            button->getProperties().set("smallSequencerLed", true);
         nudgeLeft.getProperties().set("midiParameterId",
                                       "sequencerStepNudge");
         nudgeRight.getProperties().set("midiParameterId",
@@ -1794,8 +1800,10 @@ public:
             "Set how much of a step remains open in Short Gate mode");
         longGateSlider.setTooltip(
             "Set how much of a step remains open in Long Gate mode");
-        gateModeButton.setTooltip(
-            "Choose whether Gate interrupts delay input, wet output or feedback regeneration, or bypass Gate processing");
+        gateModeButtons[0].setTooltip("Gate new audio entering the delay");
+        gateModeButtons[1].setTooltip("Gate the complete wet delay tail");
+        gateModeButtons[2].setTooltip("Gate feedback regeneration");
+        gateModeButtons[3].setTooltip("Bypass Gate processing");
 
         const auto configureTargetLabel = [](ParameterDragLabel& label,
                                              const juce::String& text,
@@ -1921,7 +1929,9 @@ public:
                     if (! updatingGateModeParameter)
                         syncGateModeFromParameter();
                 }, nullptr);
-            gateModeButton.onClick = [this] { cycleGateMode(); };
+            for (std::size_t i = 0; i < gateModeButtons.size(); ++i)
+                gateModeButtons[i].onClick = [this, i]
+                { selectGateMode(static_cast<int>(i)); };
             gateModeAttachment->sendInitialUpdate();
             syncGateModeFromParameter();
         }
@@ -2249,7 +2259,9 @@ public:
         shortGateSlider.setBounds(561, 26, 44, 48);
         longGateLabel.setBounds(611, 11, 60, 13);
         longGateSlider.setBounds(619, 26, 44, 48);
-        gateModeButton.setBounds(676, 31, 96, 24);
+        for (std::size_t i = 0; i < gateModeButtons.size(); ++i)
+            gateModeButtons[i].setBounds(
+                686, 12 + static_cast<int>(i) * 16, 76, 16);
         colourSlider.setBounds(781, 29, 30, 30);
         saturationSlider.setBounds(819, 29, 30, 30);
         luminanceSlider.setBounds(857, 29, 30, 30);
@@ -2332,20 +2344,9 @@ private:
     {
         gateMode = juce::jlimit(0, 3, gateMode);
         displayedGateMode = gateMode;
-        const auto text = gateMode == 0 ? "INPUT"
-                        : gateMode == 1 ? "WET"
-                        : gateMode == 2 ? "FEEDBACK"
-                                        : "OFF";
-        const auto colour = gateMode == 0 ? linkLedColour
-                          : gateMode == 1 ? controlAccentColour
-                          : gateMode == 2 ? bipolarLedColour
-                                          : juce::Colour(0xff596069);
-        gateModeButton.setButtonText(text);
-        gateModeButton.getProperties().set(
-            "activeColour", colour.toString());
-        gateModeButton.setToggleState(
-            gateMode != 3, juce::dontSendNotification);
-        gateModeButton.repaint();
+        for (std::size_t i = 0; i < gateModeButtons.size(); ++i)
+            gateModeButtons[i].setToggleState(
+                static_cast<int>(i) == gateMode, juce::dontSendNotification);
     }
 
     void syncGateModeFromParameter()
@@ -2358,12 +2359,14 @@ private:
             setGateMode(mode);
     }
 
-    void cycleGateMode()
+    void selectGateMode(int nextMode)
     {
         if (gateModeAttachment == nullptr)
             return;
 
-        const int nextMode = (juce::jlimit(0, 3, displayedGateMode) + 1) % 4;
+        nextMode = juce::jlimit(0, 3, nextMode);
+        if (nextMode == displayedGateMode)
+            return;
         setGateMode(nextMode);
         const juce::ScopedValueSetter<bool> guard(
             updatingGateModeParameter, true);
@@ -2444,8 +2447,10 @@ private:
             return;
 
         sequencerControlsEnabled = shouldEnable;
-        const std::array<juce::Component*, 34> controls
-        {{ &hostSync, &bipolarButton, &animateButton, &gateModeButton,
+        const std::array<juce::Component*, 37> controls
+        {{ &hostSync, &bipolarButton, &animateButton,
+           &gateModeButtons[0], &gateModeButtons[1],
+           &gateModeButtons[2], &gateModeButtons[3],
            &waveformBox, &userSequenceBox, &directionBox,
            &rateSlider, &startSlider, &endSlider, &attackSlider,
            &releaseSlider, &peakSlider, &moveSlider, &colourSlider,
@@ -2677,7 +2682,7 @@ private:
     dca::compactRadio::LedLabelToggle enabledButton;
     dca::compactRadio::LedLabelToggle bipolarButton;
     dca::compactRadio::LedLabelToggle animateButton;
-    dca::compactRadio::LedLabelToggle gateModeButton;
+    std::array<dca::compactRadio::LedLabelToggle, 4> gateModeButtons;
     juce::ToggleButton rangeLinkButton;
     juce::ToggleButton colourLockButton;
     SteppedComboBox waveformBox;
@@ -3003,9 +3008,24 @@ void AfterglowAudioProcessorEditor::PresetDisplayLabel::paint(
     g.setColour(isEnabled()
         ? findColour(juce::Label::textColourId)
         : findColour(juce::Label::textColourId).darker(0.45f));
-    g.setFont(getFont());
-    g.drawFittedText(getText(), getLocalBounds().reduced(6, 1),
-                     getJustificationType(), 1, 0.72f);
+    const auto textArea = getLocalBounds().reduced(6, 1);
+    const auto fullName = getText();
+    auto visibleName = fullName;
+    const auto presetFont = getFont();
+    if (juce::GlyphArrangement::getStringWidth(presetFont, visibleName)
+        > static_cast<float>(textArea.getWidth()))
+    {
+        int length = fullName.length();
+        do
+        {
+            visibleName = fullName.substring(0, --length) + "...";
+        }
+        while (length > 0
+            && juce::GlyphArrangement::getStringWidth(presetFont, visibleName)
+                   > static_cast<float>(textArea.getWidth()));
+    }
+    g.setFont(presetFont);
+    g.drawText(visibleName, textArea, getJustificationType(), false);
 }
 
 void AfterglowAudioProcessorEditor::PresetDisplayLabel::mouseDown(
@@ -3126,8 +3146,8 @@ void AfterglowAudioProcessorEditor::ParameterDragLabel::mouseDrag(
 }
 
 AfterglowAudioProcessorEditor::LookAndFeel::LookAndFeel(
-    bool compactPopupFont)
-    : useCompactPopupFont(compactPopupFont)
+    bool compactPopupFont, bool zoomPopup)
+    : useCompactPopupFont(compactPopupFont), useZoomPopup(zoomPopup)
 {
     setColour(juce::Slider::textBoxTextColourId, knobValueColour);
     setColour(juce::Slider::textBoxBackgroundColourId, juce::Colours::transparentBlack);
@@ -3367,6 +3387,15 @@ void AfterglowAudioProcessorEditor::LookAndFeel::drawToggleButton(
         button.getProperties().getWithDefault("invisibleButton", false));
     if (invisibleButton)
         return;
+    if (static_cast<bool>(button.getProperties().getWithDefault(
+            "compactRadioToggle", false)))
+    {
+        dca::compactRadio::draw(g, button, shouldDrawButtonAsHighlighted,
+                                shouldDrawButtonAsDown,
+                                [this](juce::Colour colour)
+                                { return afterglowTheme::ink(*this, colour); });
+        return;
+    }
     const bool active = button.getToggleState();
     const bool enabled = button.isEnabled();
     auto activeColour = ledOnly
@@ -3383,6 +3412,31 @@ void AfterglowAudioProcessorEditor::LookAndFeel::drawToggleButton(
     if (shouldDrawButtonAsDown)
         activeColour = activeColour.darker(0.15f);
 
+    if (static_cast<bool>(button.getProperties().getWithDefault(
+            "freezeModeLed", false)))
+    {
+        const auto led = juce::Rectangle<float>(
+            dca::compactRadio::smallSequencerDiameter,
+            dca::compactRadio::smallSequencerDiameter)
+            .withCentre({ bounds.getCentreX(), 18.0f });
+        if (active && enabled)
+        {
+            g.setColour(activeColour.withAlpha(0.20f));
+            g.fillEllipse(led.expanded(3.0f));
+        }
+        g.setColour(active && enabled ? activeColour
+                                      : afterglowTheme::ink(*this, juce::Colour(0xff343940)));
+        g.fillEllipse(led);
+        g.setColour(active && enabled ? activeColour.brighter(0.30f)
+                                      : afterglowTheme::ink(*this, juce::Colour(0xff596069)));
+        g.drawEllipse(led, 1.0f);
+        g.setColour(afterglowTheme::ink(*this, knobLabelColour));
+        g.setFont(juce::Font(juce::FontOptions(10.5f, juce::Font::bold)));
+        g.drawText(active ? "T" : "M", 0, 0, button.getWidth(), 12,
+                   juce::Justification::centred, false);
+        return;
+    }
+
     if (snowflakeIcon || listIcon || themeGearIcon
         || presetArrowDirection != 0
         || saveIcon || saveAsIcon || folderIcon || rangeLinkIcon
@@ -3391,7 +3445,9 @@ void AfterglowAudioProcessorEditor::LookAndFeel::drawToggleButton(
         const auto buttonBounds = bounds.reduced(0.5f);
         if (! mixLockIcon)
         {
-            g.setColour(active && enabled
+            g.setColour(snowflakeIcon && active && enabled
+                            ? juce::Colour(0xff253e52)
+                            : active && enabled
                             ? (yellowActive
                                    ? afterglowTheme::ink(
                                        *this, juce::Colour(0xff47432c))
@@ -3402,7 +3458,9 @@ void AfterglowAudioProcessorEditor::LookAndFeel::drawToggleButton(
                             : afterglowTheme::ink(
                                 *this, juce::Colour(0xff242a30)));
             g.fillRoundedRectangle(buttonBounds, 3.0f);
-            g.setColour(active && enabled
+            g.setColour(snowflakeIcon && active && enabled
+                            ? juce::Colour(0xff69bfff)
+                            : active && enabled
                             ? (yellowActive
                                    ? afterglowTheme::ink(
                                        *this, knobIndicatorColour)
@@ -3452,8 +3510,7 @@ void AfterglowAudioProcessorEditor::LookAndFeel::drawToggleButton(
         else if (midiIcon)
         {
             afterglow::artwork::drawMidiLearnIcon(
-                g, bounds,
-                afterglowTheme::ink(*this, knobLabelColour));
+                g, bounds, iconColour);
         }
         else if (randomIcon)
         {
@@ -3495,21 +3552,34 @@ void AfterglowAudioProcessorEditor::LookAndFeel::drawToggleButton(
         }
         else if (snowflakeIcon)
         {
+            if (active && enabled)
+                g.setColour(juce::Colour(0xffc8ecff));
             const auto centre = bounds.getCentre();
             const float radius = juce::jmin(bounds.getWidth(), bounds.getHeight())
-                               * 0.275f;
-            for (int axis = 0; axis < 3; ++axis)
+                               * 0.35f;
+            juce::Path crystal;
+            for (int arm = 0; arm < 6; ++arm)
             {
-                const float angle = static_cast<float>(axis)
-                                  * juce::MathConstants<float>::pi / 3.0f;
-                const juce::Point<float> direction(std::cos(angle),
-                                                    std::sin(angle));
-                g.drawLine(centre.x - direction.x * radius,
-                           centre.y - direction.y * radius,
-                           centre.x + direction.x * radius,
-                           centre.y + direction.y * radius, 1.5f);
+                const float angle = juce::MathConstants<float>::pi
+                    * (static_cast<float>(arm) / 3.0f - 0.5f);
+                const juce::Point<float> d(std::cos(angle), std::sin(angle));
+                const juce::Point<float> n(-d.y, d.x);
+                crystal.startNewSubPath(centre);
+                crystal.lineTo(centre + d * radius);
+                for (const float fraction : { 0.43f, 0.73f })
+                {
+                    const auto root = centre + d * (radius * fraction);
+                    for (const float side : { -1.0f, 1.0f })
+                    {
+                        crystal.startNewSubPath(root);
+                        crystal.lineTo(root + d * (radius * 0.20f)
+                                         + n * (side * radius * 0.22f));
+                    }
+                }
             }
-            g.fillEllipse(centre.x - 1.25f, centre.y - 1.25f, 2.5f, 2.5f);
+            g.strokePath(crystal, juce::PathStrokeType(
+                1.15f, juce::PathStrokeType::curved,
+                juce::PathStrokeType::rounded));
         }
         else if (themeGearIcon)
         {
@@ -3604,7 +3674,7 @@ void AfterglowAudioProcessorEditor::LookAndFeel::drawToggleButton(
                          : centredLed
                              ? juce::jmin(bounds.getWidth(),
                                           bounds.getHeight()) - 6.0f
-                             : 10.0f;
+                             : dca::compactRadio::labelLedDiameter(button);
     const juce::Font toggleFont(sequencerLabelStyle
         ? juce::FontOptions(10.5f, juce::Font::bold)
         : juce::FontOptions(11.0f));
@@ -3720,6 +3790,12 @@ void AfterglowAudioProcessorEditor::LookAndFeel::drawPopupMenuSectionHeader(
     juce::Graphics& g, const juce::Rectangle<int>& area,
     const juce::String& sectionName)
 {
+    if (! useZoomPopup)
+    {
+        juce::LookAndFeel_V4::drawPopupMenuSectionHeader(
+            g, area, sectionName);
+        return;
+    }
     auto font = getPopupMenuFont();
     const auto itemTextBounds = area.reduced(1);
     font.setHeight(juce::jmin(
@@ -3737,6 +3813,12 @@ getIdealPopupMenuSectionHeaderSizeWithOptions(
     int& idealWidth, int& idealHeight,
     const juce::PopupMenu::Options& options)
 {
+    if (! useZoomPopup)
+    {
+        juce::LookAndFeel_V4::getIdealPopupMenuSectionHeaderSizeWithOptions(
+            text, standardMenuItemHeight, idealWidth, idealHeight, options);
+        return;
+    }
     const int rowHeight = options.getStandardItemHeight() > 0
         ? options.getStandardItemHeight() : standardMenuItemHeight;
     getIdealPopupMenuItemSizeWithOptions(
@@ -3787,6 +3869,7 @@ AfterglowAudioProcessorEditor::AfterglowAudioProcessorEditor(AfterglowAudioProce
     logoImage = juce::ImageFileFormat::loadFrom(
         BinaryData::logo_png, static_cast<size_t>(BinaryData::logo_pngSize));
     lookAndFeel.setThemePalette(processor.componentPalette());
+    zoomLookAndFeel.setThemePalette(processor.componentPalette());
     setLookAndFeel(&lookAndFeel);
     addAndMakeVisible(content);
     content.addMouseListener(this, true);
@@ -3892,7 +3975,7 @@ AfterglowAudioProcessorEditor::AfterglowAudioProcessorEditor(AfterglowAudioProce
     distortionTypeBox.setName("Distortion Type");
     distortionTypeBox.setTooltip("Choose the input distortion used by the DIST amount control");
     content.addAndMakeVisible(distortionTypeBox);
-    distortionTypeLabel.setText("DIST TYPE", juce::dontSendNotification);
+    distortionTypeLabel.setText("DIST", juce::dontSendNotification);
     distortionTypeLabel.setJustificationType(juce::Justification::centred);
     distortionTypeLabel.setColour(juce::Label::textColourId, knobLabelColour);
     distortionTypeLabel.setFont(juce::Font(juce::FontOptions(10.5f, juce::Font::bold)));
@@ -3900,25 +3983,20 @@ AfterglowAudioProcessorEditor::AfterglowAudioProcessorEditor(AfterglowAudioProce
 
     freezeButton.setName("Freeze");
     freezeButton.getProperties().set("snowflakeIcon", true);
-    freezeButton.getProperties().set(
-        "activeColour", juce::Colour(0xff73c7cb).toString());
+    freezeButton.getProperties().set("yellowActive", true);
     freezeButton.setClickingTogglesState(false);
     freezeButton.setTooltip("Hold or toggle Freeze to sustain the captured delay without decay");
     content.addAndMakeVisible(freezeButton);
 
-    freezeModeButton.getProperties().set("statusLedOnly", true);
-    freezeModeButton.getProperties().set("ledDiameter", 8.0f);
+    freezeModeButton.getProperties().set("freezeModeLed", true);
     freezeModeButton.getProperties().set(
-        "activeColour", controlAccentColour.toString());
+        "activeColour", juce::Colour(0xff55c96b).toString());
     freezeModeButton.setClickingTogglesState(true);
     freezeModeButton.setName("Freeze Mode");
-    freezeModeButton.setTooltip("Choose whether Freeze is momentary or toggled");
+    freezeModeButton.setTooltip(
+        "M (unlit): Momentary, hold to freeze and release to resume. T (lit): Toggle, click to freeze or resume.");
+    freezeModeButton.setMouseCursor(juce::MouseCursor::PointingHandCursor);
     content.addAndMakeVisible(freezeModeButton);
-
-    freezeModeLabel.setJustificationType(juce::Justification::centredLeft);
-    freezeModeLabel.setColour(juce::Label::textColourId, knobLabelColour);
-    freezeModeLabel.setFont(juce::Font(juce::FontOptions(8.6f, juce::Font::bold)));
-    content.addAndMakeVisible(freezeModeLabel);
 
     if (auto* parameter = processor.parameters.getParameter("freeze"))
         freezeAttachment = std::make_unique<juce::ParameterAttachment>(
@@ -3940,7 +4018,6 @@ AfterglowAudioProcessorEditor::AfterglowAudioProcessorEditor(AfterglowAudioProce
                     updatingFreezeControls, true);
                 freezeModeButton.setToggleState(value >= 0.5f,
                                                 juce::dontSendNotification);
-                updateFreezeModeDisplay();
             });
 
     freezeButton.onStateChange = [this]
@@ -3975,7 +4052,6 @@ AfterglowAudioProcessorEditor::AfterglowAudioProcessorEditor(AfterglowAudioProce
                 freezeModeButton.getToggleState() ? 1.0f : 0.0f);
 
         setFreezeActiveFromUi(false);
-        updateFreezeModeDisplay();
         information.setText(freezeModeButton.getToggleState()
             ? "FREEZE MODE: TOGGLE | Each FREEZE click alternates between captured and released states."
             : "FREEZE MODE: MOMENTARY | The delay remains frozen only while FREEZE is held.",
@@ -4122,6 +4198,9 @@ AfterglowAudioProcessorEditor::AfterglowAudioProcessorEditor(AfterglowAudioProce
     componentThemeButton.setClickingTogglesState(false);
     componentThemeButton.onClick = [this]
     {
+        componentThemeEditor->setZoomScale(juce::jmin(
+            static_cast<float>(getWidth()) / designWidth,
+            static_cast<float>(getHeight()) / activeDesignHeight()));
         componentThemeEditor->show(
             ! componentThemeEditor->isVisible());
     };
@@ -4494,7 +4573,6 @@ AfterglowAudioProcessorEditor::AfterglowAudioProcessorEditor(AfterglowAudioProce
                                  knobValueColour);
     currentPresetLabel.setFont(juce::Font(
         juce::FontOptions(10.0f, juce::Font::bold)));
-    currentPresetLabel.setMinimumHorizontalScale(0.68f);
     currentPresetLabel.setInterceptsMouseClicks(true, false);
     currentPresetLabel.setName("Current Preset");
     currentPresetLabel.onStep = [this](int direction)
@@ -4973,6 +5051,7 @@ void AfterglowAudioProcessorEditor::refreshComponentTheme()
 {
     const auto& palette = processor.componentPalette();
     lookAndFeel.setThemePalette(palette);
+    zoomLookAndFeel.setThemePalette(palette);
     lookAndFeel.setPopupBorderColour(themeAccent());
     if (sequencerPanel != nullptr)
         sequencerPanel->refreshComponentTheme(palette);
@@ -5104,12 +5183,6 @@ void AfterglowAudioProcessorEditor::setFreezeActiveFromUi(bool active)
         information.setText(
             "FREEZE: HELD | New input is excluded while the captured delay cycle repeats without decay.\nRelease FREEZE to restore new input and the live delay tail smoothly.",
             juce::dontSendNotification);
-}
-
-void AfterglowAudioProcessorEditor::updateFreezeModeDisplay()
-{
-    freezeModeLabel.setText(freezeModeButton.getToggleState()
-        ? "TOGGLE" : "MOMENTARY", juce::dontSendNotification);
 }
 
 void AfterglowAudioProcessorEditor::setPresetBrowserOpen(bool shouldOpen)
@@ -5250,9 +5323,9 @@ void AfterglowAudioProcessorEditor::showLogoZoomMenu()
     constexpr std::array<int, 10> zoomChoices
         { 75, 100, 125, 150, 175, 200, 225, 250, 275, 300 };
     juce::PopupMenu menu;
-    lookAndFeel.setPopupBorderColour(themeAccent());
-    menu.setLookAndFeel(&lookAndFeel);
-    menu.addSectionHeader("GUI Zoom");
+    zoomLookAndFeel.setPopupBorderColour(themeAccent());
+    menu.setLookAndFeel(&zoomLookAndFeel);
+    menu.addSectionHeader("GUI Zoom: " + juce::String(currentPercent) + "%");
     for (const int percent : zoomChoices)
         menu.addItem(percent, juce::String(percent) + "%", true,
                      currentPercent == percent);
@@ -6996,6 +7069,8 @@ void AfterglowAudioProcessorEditor::resized()
         - static_cast<float>(designHeight) * scale);
     content.setTransform(
         juce::AffineTransform::scale(scale).translated(offsetX, offsetY));
+    if (componentThemeEditor != nullptr)
+        componentThemeEditor->setZoomScale(scale);
 
     constexpr int knobWidth = 60;
     constexpr int labelWidth = 70;
@@ -7082,12 +7157,11 @@ void AfterglowAudioProcessorEditor::resized()
     versionLabel.setBounds(designWidth - 65, 2, 66, 12);
     modeLabel.setBounds(204, 17, 38, 20);
     modeBox.setBounds(242, 13, 100, 26);
-    distortionTypeLabel.setBounds(348, 17, 54, 20);
-    distortionTypeBox.setBounds(402, 13, 106, 26);
-    freezeButton.setBounds(516, 13, 26, 26);
-    freezeModeButton.setBounds(546, 17, 18, 18);
-    freezeModeLabel.setBounds(563, 15, 64, 20);
-    currentPresetLabel.setBounds(632, 13, 76, 26);
+    distortionTypeLabel.setBounds(348, 17, 34, 20);
+    distortionTypeBox.setBounds(382, 13, 106, 26);
+    freezeButton.setBounds(496, 13, 26, 26);
+    freezeModeButton.setBounds(525, 13, 16, 26);
+    currentPresetLabel.setBounds(612, 13, 96, 26);
     previousPresetButton.setBounds(708, 13, 21, 26);
     nextPresetButton.setBounds(729, 13, 21, 26);
     presetBrowserButton.setBounds(756, 13, 26, 26);
