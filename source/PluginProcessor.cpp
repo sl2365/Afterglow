@@ -477,13 +477,11 @@ AfterglowAudioProcessor::AfterglowAudioProcessor()
     getSequencesDirectory().createDirectory();
     loadDefaultInterfacePreferences();
     refreshUserSequences();
-    loadMidiMappings();
 }
 
 AfterglowAudioProcessor::~AfterglowAudioProcessor()
 {
     cancelPendingUpdate();
-    saveMidiMappingsIfNeeded();
 }
 
 int AfterglowAudioProcessor::findParameterIndex(
@@ -570,47 +568,48 @@ bool AfterglowAudioProcessor::assignMidiCcToParameter(
     if (parameterIndex == unmappedMidiTarget || cc < 0 || cc >= 128)
         return false;
 
-    for (size_t index = 0; index < midiCcParameterIndices.size(); ++index)
     {
-        auto& mapping = midiCcParameterIndices[index];
-        int expected = parameterIndex;
-        if (mapping.compare_exchange_strong(
-                expected, -1, std::memory_order_acq_rel))
+        const juce::ScopedLock lock(midiStateLock);
+        for (size_t index = 0; index < midiCcParameterIndices.size(); ++index)
         {
-            pendingMidiNudgeValues[index].store(
-                -1, std::memory_order_release);
-            midiNudgeFirstValues[index].store(
-                -1, std::memory_order_release);
-            midiNudgeLastValues[index] = -1;
+            auto& mapping = midiCcParameterIndices[index];
+            int expected = parameterIndex;
+            if (mapping.compare_exchange_strong(
+                    expected, -1, std::memory_order_acq_rel))
+            {
+                pendingMidiNudgeValues[index].store(
+                    -1, std::memory_order_release);
+                midiNudgeFirstValues[index].store(
+                    -1, std::memory_order_release);
+                midiNudgeLastValues[index] = -1;
+            }
+        }
+        const auto ccIndex = static_cast<size_t>(cc);
+        midiCcParameterIndices[ccIndex].store(
+            parameterIndex, std::memory_order_release);
+        pendingMidiCcValues[ccIndex].store(
+            -1, std::memory_order_release);
+        pendingMidiNudgeValues[ccIndex].store(
+            -1, std::memory_order_release);
+        midiNudgeFirstValues[ccIndex].store(
+            -1, std::memory_order_release);
+        midiNudgeLastValues[ccIndex] = -1;
+        midiLearnTargetParameterIndex.store(-1, std::memory_order_release);
+        midiMappingRevision.fetch_add(1, std::memory_order_acq_rel);
+
+        if (parameterIndex == sequencerStepNudgeMidiTarget
+            || parameterIndex == sequencerGateNudgeMidiTarget)
+        {
+            // Learning establishes the starting position without rotating.
+            midiNudgeFirstValues[ccIndex].store(
+                value, std::memory_order_release);
+            midiNudgeLastValues[ccIndex] = value;
         }
     }
-    const auto ccIndex = static_cast<size_t>(cc);
-    midiCcParameterIndices[ccIndex].store(
-        parameterIndex, std::memory_order_release);
-    pendingMidiCcValues[ccIndex].store(
-        -1, std::memory_order_release);
-    pendingMidiNudgeValues[ccIndex].store(
-        -1, std::memory_order_release);
-    midiNudgeFirstValues[ccIndex].store(
-        -1, std::memory_order_release);
-    midiNudgeLastValues[ccIndex] = -1;
-    midiLearnTargetParameterIndex.store(-1, std::memory_order_release);
-    midiMappingsDirty.store(true, std::memory_order_release);
-    midiMappingRevision.fetch_add(1, std::memory_order_acq_rel);
-
-    if (parameterIndex == sequencerStepNudgeMidiTarget
-        || parameterIndex == sequencerGateNudgeMidiTarget)
-    {
-        // The learning gesture supplies the absolute starting position and
-        // must not rotate the sequence. Later values use signed differences.
-        midiNudgeFirstValues[ccIndex].store(
-            value, std::memory_order_release);
-        midiNudgeLastValues[ccIndex] = value;
-    }
-    else
-    {
+    if (parameterIndex != sequencerStepNudgeMidiTarget
+        && parameterIndex != sequencerGateNudgeMidiTarget)
         applyMidiLearnValue(parameterIndex, value);
-    }
+    notifyMidiMappingChanged();
     return true;
 }
 
@@ -621,6 +620,7 @@ int AfterglowAudioProcessor::getMidiCcForParameter(
     if (parameterIndex == unmappedMidiTarget)
         return -1;
 
+    const juce::ScopedLock lock(midiStateLock);
     for (int cc = 0; cc < static_cast<int>(midiCcParameterIndices.size());
          ++cc)
         if (midiCcParameterIndices[static_cast<size_t>(cc)].load(
@@ -637,31 +637,49 @@ void AfterglowAudioProcessor::clearMidiMapping(
         return;
 
     bool changed = false;
-    for (size_t index = 0; index < midiCcParameterIndices.size(); ++index)
     {
-        auto& mapping = midiCcParameterIndices[index];
-        int expected = parameterIndex;
-        if (mapping.compare_exchange_strong(
-                expected, -1, std::memory_order_acq_rel))
+        const juce::ScopedLock lock(midiStateLock);
+        for (size_t index = 0; index < midiCcParameterIndices.size(); ++index)
         {
-            pendingMidiNudgeValues[index].store(
-                -1, std::memory_order_release);
-            midiNudgeFirstValues[index].store(
-                -1, std::memory_order_release);
-            midiNudgeLastValues[index] = -1;
-            changed = true;
+            auto& mapping = midiCcParameterIndices[index];
+            int expected = parameterIndex;
+            if (mapping.compare_exchange_strong(
+                    expected, -1, std::memory_order_acq_rel))
+            {
+                pendingMidiNudgeValues[index].store(
+                    -1, std::memory_order_release);
+                midiNudgeFirstValues[index].store(
+                    -1, std::memory_order_release);
+                midiNudgeLastValues[index] = -1;
+                changed = true;
+            }
         }
+        if (changed)
+            midiMappingRevision.fetch_add(1, std::memory_order_acq_rel);
     }
-    if (changed)
-    {
-        midiMappingsDirty.store(true, std::memory_order_release);
-        midiMappingRevision.fetch_add(1, std::memory_order_acq_rel);
-    }
+    if (changed) notifyMidiMappingChanged();
 }
 
 void AfterglowAudioProcessor::processMidiControllers(
     const juce::MidiBuffer& midi) noexcept
 {
+    const auto generation = midiCaptureGeneration.load(
+        std::memory_order_acquire);
+    if (midiCaptureAcknowledged.load(std::memory_order_relaxed)
+        != generation)
+    {
+        // The audio producer clears its own mailboxes before using newly
+        // restored mappings; old CCs cannot affect a different project.
+        for (auto& value : pendingMidiCcValues)
+            value.store(-1, std::memory_order_relaxed);
+        for (auto& value : pendingMidiNudgeValues)
+            value.store(-1, std::memory_order_relaxed);
+        for (auto& value : midiNudgeFirstValues)
+            value.store(-1, std::memory_order_relaxed);
+        lastMidiCcToken.store(0, std::memory_order_relaxed);
+        midiCaptureAcknowledged.store(generation,
+                                     std::memory_order_release);
+    }
     for (const auto metadata : midi)
     {
         const auto message = metadata.getMessage();
@@ -721,6 +739,10 @@ void AfterglowAudioProcessor::handleAsyncUpdate()
         if (auto* parameter = parameters.getParameter(ParameterIds::freeze))
             parameter->setValueNotifyingHost(0.0f);
 
+    const juce::ScopedLock lock(midiStateLock);
+    if (midiCaptureAcknowledged.load(std::memory_order_acquire)
+        != midiCaptureGeneration.load(std::memory_order_acquire))
+        return;
     for (int cc = 0; cc < static_cast<int>(pendingMidiCcValues.size()); ++cc)
     {
         const int parameterIndex =
@@ -1063,60 +1085,70 @@ void AfterglowAudioProcessor::applyMidiLearnValue(
 
 }
 
-void AfterglowAudioProcessor::loadMidiMappings()
+void AfterglowAudioProcessor::writeMidiMappingsToState(
+    juce::ValueTree& state) const
 {
-    const auto file = getSettingsDirectory().getChildFile("MidiLearn.ini");
-    if (! file.existsAsFile())
-        return;
-
-    juce::StringArray lines;
-    lines.addLines(file.loadFileAsString());
-    for (auto line : lines)
+    // Caller holds midiStateLock. Only the DAW copy receives this child;
+    // it is never stored in the parameter tree or an effect preset.
+    juce::ValueTree mappings { "MidiLearnMappings" };
+    for (int cc = 0; cc < static_cast<int>(midiCcParameterIndices.size()); ++cc)
     {
-        line = line.trim();
-        if (! line.startsWithIgnoreCase("CC"))
-            continue;
-        const int separator = line.indexOfChar('=');
-        if (separator <= 2)
-            continue;
-        const int cc = line.substring(2, separator).getIntValue();
-        const int parameterIndex = midiTargetIndexForId(
-            line.substring(separator + 1).trim());
-        if (cc >= 0
-            && cc < static_cast<int>(midiCcParameterIndices.size())
-            && parameterIndex != unmappedMidiTarget)
+        const int target = midiCcParameterIndices[static_cast<size_t>(cc)]
+            .load(std::memory_order_acquire);
+        const auto id = midiTargetIdForIndex(target);
+        if (id.isEmpty()) continue;
+        juce::ValueTree entry { "Mapping" };
+        entry.setProperty("cc", cc, nullptr);
+        entry.setProperty("target", id, nullptr);
+        mappings.appendChild(entry, nullptr);
+    }
+    state.appendChild(mappings, nullptr);
+}
+
+void AfterglowAudioProcessor::restoreMidiMappingsFromState(
+    juce::ValueTree& state)
+{
+    // Caller holds midiStateLock. Replace rather than merge; old host states
+    // without a mapping child intentionally start with no assignments.
+    const auto mappings = state.getChildWithName("MidiLearnMappings");
+    for (auto& mapping : midiCcParameterIndices)
+        mapping.store(unmappedMidiTarget, std::memory_order_release);
+    if (mappings.isValid())
+    {
+        for (int i = 0; i < mappings.getNumChildren(); ++i)
+        {
+            const auto entry = mappings.getChild(i);
+            if (! entry.hasType("Mapping")) continue;
+            const auto id = entry.getProperty("target").toString();
+            const auto ccText = entry.getProperty("cc").toString();
+            if (id.isEmpty() || ccText.isEmpty() || ccText.length() > 3
+                || ! ccText.containsOnly("0123456789")) continue;
+            const int cc = ccText.getIntValue();
+            const int target = midiTargetIndexForId(id);
+            if (cc < 0 || cc >= static_cast<int>(midiCcParameterIndices.size())
+                || target == unmappedMidiTarget) continue;
+            for (auto& existing : midiCcParameterIndices)
+                if (existing.load(std::memory_order_relaxed) == target)
+                    existing.store(unmappedMidiTarget, std::memory_order_release);
             midiCcParameterIndices[static_cast<size_t>(cc)].store(
-                parameterIndex, std::memory_order_relaxed);
+                target, std::memory_order_release);
+        }
     }
+    for (int i = state.getNumChildren(); --i >= 0;)
+        if (state.getChild(i).hasType("MidiLearnMappings"))
+            state.removeChild(i, nullptr);
+
+    midiLearnTargetParameterIndex.store(unmappedMidiTarget,
+                                        std::memory_order_release);
+    midiNudgeLastValues.fill(-1);
+    midiCaptureGeneration.fetch_add(1, std::memory_order_release);
+    midiMappingRevision.fetch_add(1, std::memory_order_acq_rel);
 }
 
-void AfterglowAudioProcessor::saveMidiMappings()
+void AfterglowAudioProcessor::notifyMidiMappingChanged()
 {
-    const auto directory = getSettingsDirectory();
-    if (! directory.isDirectory() && directory.createDirectory().failed())
-        return;
-
-    juce::String text;
-    text << "; Afterglow MIDI CC assignments\r\n[MIDI Learn]\r\n";
-    for (int cc = 0; cc < static_cast<int>(midiCcParameterIndices.size());
-         ++cc)
-    {
-        const int parameterIndex =
-            midiCcParameterIndices[static_cast<size_t>(cc)].load(
-                std::memory_order_acquire);
-        const auto targetId = midiTargetIdForIndex(parameterIndex);
-        if (targetId.isNotEmpty())
-            text << "CC" << cc << "=" << targetId << "\r\n";
-    }
-
-    if (directory.getChildFile("MidiLearn.ini").replaceWithText(text))
-        midiMappingsDirty.store(false, std::memory_order_release);
-}
-
-void AfterglowAudioProcessor::saveMidiMappingsIfNeeded()
-{
-    if (midiMappingsDirty.load(std::memory_order_acquire))
-        saveMidiMappings();
+    updateHostDisplay(juce::AudioProcessorListener::ChangeDetails()
+        .withNonParameterStateChanged(true));
 }
 
 juce::File AfterglowAudioProcessor::getDataDirectory()
@@ -1391,6 +1423,10 @@ juce::Result AfterglowAudioProcessor::loadPresetFromFile(
     restored.removeProperty("currentPresetPath", nullptr);
     restored.removeProperty("editorZoomPercent", nullptr);
     restored.removeProperty("colourLockSuppressed", nullptr);
+    // A sound preset must never import or erase the instance MIDI map.
+    for (int i = restored.getNumChildren(); --i >= 0;)
+        if (restored.getChild(i).hasType("MidiLearnMappings"))
+            restored.removeChild(i, nullptr);
     setSavedParameterState(restored);
     parameters.replaceState(restored);
     colourLockSuppressed.store(false, std::memory_order_relaxed);
@@ -6885,6 +6921,7 @@ juce::AudioProcessorEditor* AfterglowAudioProcessor::createEditor()
 
 void AfterglowAudioProcessor::getStateInformation(juce::MemoryBlock& destination)
 {
+    const juce::ScopedLock lock(midiStateLock);
     auto state = parameters.copyState();
     state.setProperty("editorZoomPercent", getEditorZoomPercent(), nullptr);
     (void) isSequencerColourLocked();
@@ -6892,6 +6929,7 @@ void AfterglowAudioProcessor::getStateInformation(juce::MemoryBlock& destination
                       colourLockSuppressed.load(std::memory_order_relaxed),
                       nullptr);
     state.setProperty("schemaVersion", stateSchemaVersion, nullptr);
+    writeMidiMappingsToState(state);
     if (auto xml = state.createXml())
         copyXmlToBinary(*xml, destination);
 }
@@ -6906,6 +6944,8 @@ void AfterglowAudioProcessor::setStateInformation(const void* data, int size)
     if (! migrateStateToCurrentSchema(restored))
         return;
 
+    const juce::ScopedLock lock(midiStateLock);
+    restoreMidiMappingsFromState(restored);
     if (restored.hasProperty("editorZoomPercent"))
         setEditorZoomPercent(static_cast<int>(
             restored.getProperty("editorZoomPercent")));

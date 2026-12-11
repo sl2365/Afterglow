@@ -2874,6 +2874,12 @@ public:
             return;
 
         const uint32_t midiToken = editor.processor.getLastMidiCcToken();
+        if (armedParameterId.isNotEmpty()
+            && ! editor.processor.isMidiLearnPending(armedParameterId))
+        {
+            armedParameterId.clear();
+            armedControlName.clear();
+        }
         if (armedParameterId.isNotEmpty() && midiToken != armedMidiToken)
         {
             const int cc = static_cast<int>((midiToken >> 7) & 0x7fu);
@@ -2883,7 +2889,7 @@ public:
                 editor.information.setText(
                     "MIDI LEARN: " + armedControlName.toUpperCase()
                         + " = CC " + juce::String(cc)
-                        + "\nAssignment saved globally in Afterglow_Data\\Settings\\MidiLearn.ini.",
+                        + "\nAssignment saved with this plugin instance in the DAW project.",
                     juce::dontSendNotification);
             armedParameterId.clear();
             armedControlName.clear();
@@ -5056,7 +5062,6 @@ AfterglowAudioProcessorEditor::~AfterglowAudioProcessorEditor()
         presetOverwriteWindow.reset();
     }
     processor.cancelMidiLearn();
-    processor.saveMidiMappingsIfNeeded();
     saveInterfaceSettings();
     if (presetFolderNameWindow != nullptr)
     {
@@ -7495,7 +7500,6 @@ void AfterglowAudioProcessorEditor::timerCallback()
     updateAnimatedParameterDisplays();
     if (midiLearnOverlay != nullptr)
         midiLearnOverlay->timerTick();
-    processor.saveMidiMappingsIfNeeded();
 
     const auto processorPresetFile = processor.getCurrentPresetFile();
     if (processorPresetFile != currentPresetFile)

@@ -1,5 +1,11 @@
 # Afterglow — Changelog
 
+## 1.95.15 — Bypass Hit Area and Per-Instance MIDI Learn — 11 December 2026
+
+- Limited bypass clicking to the visible 24 px power circle, keeping its 34 x 34 px glow and placement unchanged, as in Template v0.1.51.
+- MIDI CC assignments now belong to each DAW plugin instance and are saved only in host project state, separate from effect presets. New instances and old project states without saved mappings begin unassigned; the former global `MidiLearn.ini` is ignored and left untouched. Learning or clearing a mapping notifies the host that project state changed; restored mappings discard stale CCs and establish a fresh absolute nudge baseline. The audio callback remains lock-free.
+- No DSP, preset parameter, theme or sequencer layout changes. Windows build and multi-host persistence checks remain unverified.
+
 ## 1.95.14 — Sequencer Depth and Offset Alignment — 11 December 2026
 
 - Matched the supplied Template v0.1.46 Depth/Offset control and text-box bounds and their rotary ring size without changing other knobs. Show exact zero as 0% and otherwise no more than one decimal place in both the knob and host parameter displays. Parameter range, resolution, and DSP remain unchanged.

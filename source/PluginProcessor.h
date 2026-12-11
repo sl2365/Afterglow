@@ -109,7 +109,6 @@ public:
     {
         return lastMidiCcToken.load(std::memory_order_acquire);
     }
-    void saveMidiMappingsIfNeeded();
 
 private:
     afterglowTheme::Palette componentColours
@@ -301,8 +300,6 @@ private:
     void applyMidiLearnValue(int targetIndex, int value);
     void processMidiControllers(const juce::MidiBuffer&) noexcept;
     void handleAsyncUpdate() override;
-    void loadMidiMappings();
-    void saveMidiMappings();
     void loadDefaultInterfacePreferences();
     void applyDefaultSequencerColour();
 
@@ -688,12 +685,18 @@ private:
     std::array<std::atomic<int>, 128> midiNudgeFirstValues {};
     static_assert(std::atomic<int>::is_always_lock_free,
                   "MIDI capture must remain lock-free");
+    // Host state and GUI edits share a consistent snapshot; audio capture
+    // only reads atomic mappings and never takes this lock.
+    mutable juce::CriticalSection midiStateLock;
+    std::atomic<unsigned int> midiCaptureGeneration { 0 };
+    std::atomic<unsigned int> midiCaptureAcknowledged { 0 };
+    static_assert(std::atomic<unsigned int>::is_always_lock_free,
+                  "MIDI capture generation must remain lock-free");
     // Message-thread baselines for absolute STEPS/GATE MIDI nudge controls.
     std::array<int, 128> midiNudgeLastValues {};
     std::atomic<int> midiLearnTargetParameterIndex { -1 };
     std::atomic<uint32_t> midiMappingRevision { 0 };
     std::atomic<uint32_t> lastMidiCcToken { 0 };
-    std::atomic<bool> midiMappingsDirty { false };
     std::atomic<int> editorZoomPercent { 100 };
     std::array<std::atomic<float>, 3> defaultSequencerColour {};
     std::atomic<bool> hasDefaultSequencerColour { false };
@@ -704,6 +707,10 @@ private:
     juce::uint32 userSequenceRefreshTime = 0;
     uint32_t sequenceSelectionRevision = 0;
     std::atomic<bool> resetSequenceSelection { false };
+
+    void writeMidiMappingsToState(juce::ValueTree&) const;
+    void restoreMidiMappingsFromState(juce::ValueTree&);
+    void notifyMidiMappingChanged();
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(AfterglowAudioProcessor)
 };

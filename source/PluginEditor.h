@@ -343,7 +343,24 @@ private:
     std::array<juce::ToggleButton, multiTapCount> tapEnableButtons;
     std::array<std::unique_ptr<juce::ParameterAttachment>, multiTapCount>
         tapEnableAttachments;
-    juce::ToggleButton bypassButton;
+    // Match the Template: keep paint bounds for the glow, but accept clicks
+    // only inside the visible power circle drawn at ledDiameter.
+    class BypassToggle final : public juce::ToggleButton
+    {
+    public:
+        bool hitTest(int x, int y) override
+        {
+            if (!juce::ToggleButton::hitTest(x, y))
+                return false;
+            const auto centre = getLocalBounds().toFloat().getCentre();
+            const float radius = 0.5f * static_cast<float>(
+                getProperties().getWithDefault("ledDiameter", 24.0f));
+            const float dx = static_cast<float>(x) - centre.x;
+            const float dy = static_cast<float>(y) - centre.y;
+            return dx * dx + dy * dy <= radius * radius;
+        }
+    };
+    BypassToggle bypassButton;
     std::unique_ptr<juce::ParameterAttachment> bypassAttachment;
     juce::ToggleButton mixLockButton;
     juce::ToggleButton presetBrowserButton;
