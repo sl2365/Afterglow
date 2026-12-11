@@ -473,10 +473,12 @@ public:
     public:
         StepGrid(AfterglowAudioProcessor& audioProcessor,
                  LookAndFeel& sharedLookAndFeelToUse,
-                 LookAndFeel& compactLookAndFeelToUse)
+                 LookAndFeel& compactLookAndFeelToUse,
+                 std::function<void(const juce::String&)> helpCallback)
             : processor(audioProcessor),
               sharedPopupLookAndFeel(sharedLookAndFeelToUse),
-              compactPopupLookAndFeel(compactLookAndFeelToUse)
+              compactPopupLookAndFeel(compactLookAndFeelToUse),
+              stepHelp(std::move(helpCallback))
         {
             for (int step = 0; step < afterglow::sequencer::stepCount; ++step)
             {
@@ -495,8 +497,8 @@ public:
                 "sequencerAttack");
             release = processor.parameters.getRawParameterValue(
                 "sequencerRelease");
-            setMouseCursor(juce::MouseCursor::CrosshairCursor);
-            setTooltip("Click or drag vertically to set the sequencer steps");
+            setMouseCursor(juce::MouseCursor::NormalCursor);
+            setTooltip("Click or drag vertically to set the sequencer steps; scroll to adjust");
         }
 
         void setAccent(juce::Colour colour)
@@ -760,6 +762,15 @@ public:
                 cycleGateMode(event.position);
                 return;
             }
+            if (event.mods.isShiftDown() && graphBounds().contains(event.position))
+            {
+                fineEditingStep = stepAt(event.position, graphBounds());
+                fineEditingY = event.position.y;
+                if (auto* parameter = steps[static_cast<size_t>(fineEditingStep)])
+                    fineEditingValue = parameter->convertFrom0to1(parameter->getValue());
+                updateStepHelp(event.position);
+                return;
+            }
             editAt(event.position);
         }
 
@@ -767,6 +778,29 @@ public:
         {
             if (editingGateRow)
                 return;
+            if (fineEditingStep >= 0)
+            {
+                const auto graph = graphBounds();
+                if (! graph.contains(event.position))
+                    return;
+                const auto step = stepAt(event.position, graph);
+                if (step != fineEditingStep)
+                {
+                    fineEditingStep = step;
+                    fineEditingY = event.position.y;
+                    if (auto* parameter = steps[static_cast<size_t>(step)])
+                        fineEditingValue = parameter->convertFrom0to1(parameter->getValue());
+                }
+                const float direction = polarityMode == 2 ? 1.0f : -1.0f;
+                const float span = polarityMode == 1 ? 1.0f : 0.5f;
+                const float value = juce::jlimit(polarityMode == 1 ? 0.0f : 0.5f,
+                    1.0f, fineEditingValue + direction *
+                        (event.position.y - fineEditingY) / graph.getHeight() * span * 0.25f);
+                setParameterActualValue(steps[static_cast<size_t>(step)], value);
+                updateStepHelp(event.position);
+                repaint();
+                return;
+            }
             editAt(event.position);
         }
 
@@ -774,11 +808,60 @@ public:
         {
             lastEditedCell = -1;
             editingGateRow = false;
+            fineEditingStep = -1;
+        }
+
+        void mouseEnter(const juce::MouseEvent& event) override { updateStepHelp(event.position); }
+        void mouseMove(const juce::MouseEvent& event) override { updateStepHelp(event.position); }
+        void mouseWheelMove(const juce::MouseEvent& event,
+                            const juce::MouseWheelDetails& wheel) override
+        {
+            const auto graph = graphBounds();
+            if (! graph.contains(event.position) || wheel.deltaY == 0.0f)
+                return;
+            const int step = stepAt(event.position, graph);
+            auto* parameter = steps[static_cast<size_t>(step)];
+            if (parameter == nullptr) return;
+            const float minimum = polarityMode == 1 ? 0.0f : 0.5f;
+            const float delta = (wheel.deltaY > 0.0f ? 1.0f : -1.0f)
+                * (event.mods.isShiftDown() ? 0.005f : 0.025f);
+            const float value = parameter->convertFrom0to1(parameter->getValue());
+            setParameterActualValue(parameter, juce::jlimit(minimum, 1.0f, value + delta));
+            updateStepHelp(event.position);
+            repaint();
         }
 
         std::function<void()> onSaveRequested;
 
     private:
+        static int stepAt(juce::Point<float> position, juce::Rectangle<float> graph)
+        {
+            return juce::jlimit(0, afterglow::sequencer::stepCount - 1,
+                static_cast<int>(std::floor((position.x - graph.getX()) / graph.getWidth()
+                    * afterglow::sequencer::stepCount)));
+        }
+
+        void updateStepHelp(juce::Point<float> position)
+        {
+            const auto graph = graphBounds();
+            juce::String description("Click or drag vertically to set the sequencer steps; scroll to adjust");
+            if (graph.contains(position))
+            {
+                const int step = stepAt(position, graph);
+                if (auto* parameter = steps[static_cast<size_t>(step)])
+                {
+                    const float canonical = parameter->convertFrom0to1(parameter->getValue());
+                    const float value = polarityMode == 1 ? 2.0f * canonical - 1.0f
+                        : juce::jmax(0.0f, 2.0f * canonical - 1.0f)
+                            * (polarityMode == 2 ? -1.0f : 1.0f);
+                    description += " | Step " + juce::String(step + 1) + ": "
+                        + juce::String(value * 100.0f, 1) + "%";
+                }
+            }
+            setTooltip(description);
+            if (stepHelp != nullptr) stepHelp("STEPS\n" + description);
+        }
+
         juce::Rectangle<float> graphBounds() const
         {
             const auto gate = gateBounds();
@@ -843,9 +926,14 @@ public:
                 ? displayed : 0.5f + 0.5f * displayed;
             setParameterActualValue(steps[static_cast<size_t>(step)],
                                     canonical);
+            updateStepHelp(position);
             lastEditedCell = step;
             repaint();
         }
+
+        int fineEditingStep = -1;
+        float fineEditingY = 0.0f;
+        float fineEditingValue = 0.5f;
 
         void showPatternMenu()
         {
@@ -1017,6 +1105,7 @@ public:
         AfterglowAudioProcessor& processor;
         LookAndFeel& sharedPopupLookAndFeel;
         LookAndFeel& compactPopupLookAndFeel;
+        std::function<void(const juce::String&)> stepHelp;
         std::array<juce::RangedAudioParameter*,
                    afterglow::sequencer::stepCount> steps {};
         std::array<juce::RangedAudioParameter*,
@@ -1453,7 +1542,7 @@ public:
                     const float depth = juce::jlimit(
                         0.0f, 1.0f,
                         parameter->convertFrom0to1(parameter->getValue())
-                            + wheel.deltaY * 0.12f);
+                            + wheel.deltaY * (event.mods.isShiftDown() ? 0.025f : 0.12f));
                     parameter->beginChangeGesture();
                     parameter->setValueNotifyingHost(
                         parameter->convertTo0to1(depth));
@@ -1607,7 +1696,7 @@ public:
         : processor(audioProcessor),
           paintSurround(std::move(surroundPainter)),
           showHelp(std::move(helpCallback)),
-          grid(audioProcessor, sharedLookAndFeel, patternMenuLookAndFeel),
+          grid(audioProcessor, sharedLookAndFeel, patternMenuLookAndFeel, showHelp),
           targets(audioProcessor, showHelp,
                   std::move(themeAccentProvider))
     {
@@ -1719,9 +1808,9 @@ public:
             button->getProperties().set("sequencerLabelStyle", true);
         }
         hostSync.getProperties().set("activeColour",
-                                     tempoSyncLedColour.toString());
+                                     juce::Colour(0xffffad42).toString());
         enabledButton.getProperties().set("activeColour",
-                                          linkLedColour.toString());
+                                          powerLedColour.toString());
         enabledButton.getProperties().set("fixedLedCentreX", 10.0f);
         bipolarButton.setClickingTogglesState(false);
         bipolarButton.setToggleState(true, juce::dontSendNotification);
@@ -1784,7 +1873,7 @@ public:
         startSlider.setTooltip("Set the first step in the playback range");
         rangeLinkButton.setTooltip("Link Start and End so the range moves without changing length");
         endSlider.setTooltip("Set the last step in the playback range");
-        directionBox.setTooltip("Choose the sequencer playback direction");
+        directionBox.setTooltip("Choose the sequencer playback direction; Once plays the range once per MIDI note-on.");
         colourSlider.setTooltip("Choose the hue used by the steps and assigned target labels");
         saturationSlider.setTooltip("Adjust the saturation of the sequencer colour");
         luminanceSlider.setTooltip("Adjust only the luminance of the sequencer steps");
@@ -1861,8 +1950,12 @@ public:
             syncSequenceSelectors();
         };
 
-        directionBox.addItemList(
-            { "Loop", "Bounce", "Reverse", "Played", "Random" }, 1);
+        directionBox.addItem("Bounce", 2);
+        directionBox.addItem("Loop", 1);
+        directionBox.addItem("Once", 6);
+        directionBox.addItem("Played", 4);
+        directionBox.addItem("Random", 5);
+        directionBox.addItem("Reverse", 3);
         for (auto* box : std::array<juce::ComboBox*, 3>
              {{ &waveformBox, &userSequenceBox, &directionBox }})
         {
@@ -1964,13 +2057,16 @@ public:
         configureKnob(longGateSlider, 0.65, 0.95, 0.01);
         shortGateSlider.setDoubleClickReturnValue(true, 0.50);
         longGateSlider.setDoubleClickReturnValue(true, 0.90);
-        configureVerticalSlider(peakSlider, -1.0, 1.0, 0.001);
-        configureVerticalSlider(moveSlider, -1.0, 1.0, 0.001);
+        configureKnob(peakSlider, -1.0, 1.0, 0.001);
+        configureKnob(moveSlider, -1.0, 1.0, 0.001);
+        peakSlider.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
+        moveSlider.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
         peakSlider.setScrollWheelEnabled(true);
         moveSlider.setScrollWheelEnabled(true);
         peakSlider.setCentreDetent(0.0, 0.03);
         peakSlider.setDoubleClickReturnValue(true, 0.0);
         moveSlider.setCentreDetent(0.0, 0.03);
+        moveSlider.setDoubleClickReturnValue(true, 0.0);
         colourSlider.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
         colourSlider.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
         colourSlider.setRange(0.0, 1.0, 0.001);
@@ -2274,8 +2370,8 @@ public:
         moveLabel.setBounds(149, 156, 64, 13);
         attackSlider.setBounds(24, 131, 52, 49);
         releaseSlider.setBounds(90, 131, 52, 49);
-        peakSlider.setBounds(167, 102, 28, 58);
-        moveSlider.setBounds(167, 170, 28, 62);
+        peakSlider.setBounds(166, 105, 30, 30);
+        moveSlider.setBounds(166, 173, 30, 30);
         nudgeLeft.setBounds(27, 204, 20, 20);
         nudgeRight.setBounds(53, 204, 20, 20);
         gateNudgeLeft.setBounds(93, 204, 20, 20);
@@ -2923,7 +3019,8 @@ private:
         // shared rectangle instead of two unrelated badges/outlines.
         for (auto& existing : result)
         {
-            if (existing.parameterId == parameterId)
+            if (existing.parameterId == parameterId
+                && parameterId != "sequencerEnabled")
             {
                 existing.bounds = existing.bounds.getUnion(area);
                 existing.round = false;
@@ -2972,6 +3069,8 @@ private:
         addTarget(result, editor.freezeButton, "freeze", "Freeze");
         addTarget(result, editor.freezeModeButton, "freezeToggle",
                   "Freeze Mode");
+        addTarget(result, editor.freezeSyncButton, "freezeSync",
+                  "Freeze Sync");
         addTarget(result, editor.linkButton, "link", "Link L/R");
         addTarget(result, editor.syncLeftButton, "syncL", "Left Tempo Sync");
         addTarget(result, editor.syncRightButton, "syncR", "Right Tempo Sync");
@@ -3210,7 +3309,9 @@ void AfterglowAudioProcessorEditor::LookAndFeel::drawRotarySlider(
     if (slider.getProperties().contains("animatedNormalised"))
         position = juce::jlimit(0.0f, 1.0f, static_cast<float>(
             slider.getProperties()["animatedNormalised"]));
-    const auto radius = static_cast<float>(juce::jmin(width, height)) * 0.40f + 2.0f;
+    const auto knobExtent = static_cast<float>(juce::jmin(width, height));
+    const auto radius = juce::jmin(knobExtent * 0.40f + 2.0f,
+                                   knobExtent * 0.5f - 2.0f);
     const auto centre = juce::Point<float>(static_cast<float>(x + width) * 0.5f,
                                            static_cast<float>(y + height) * 0.5f);
     const auto angle = startAngle + position * (endAngle - startAngle);
@@ -3412,8 +3513,11 @@ void AfterglowAudioProcessorEditor::LookAndFeel::drawToggleButton(
     if (shouldDrawButtonAsDown)
         activeColour = activeColour.darker(0.15f);
 
-    if (static_cast<bool>(button.getProperties().getWithDefault(
-            "freezeModeLed", false)))
+    const bool freezeModeLed = static_cast<bool>(button.getProperties()
+        .getWithDefault("freezeModeLed", false));
+    const bool freezeSyncLed = static_cast<bool>(button.getProperties()
+        .getWithDefault("freezeSyncLed", false));
+    if (freezeModeLed || freezeSyncLed)
     {
         const auto led = juce::Rectangle<float>(
             dca::compactRadio::smallSequencerDiameter,
@@ -3432,7 +3536,8 @@ void AfterglowAudioProcessorEditor::LookAndFeel::drawToggleButton(
         g.drawEllipse(led, 1.0f);
         g.setColour(afterglowTheme::ink(*this, knobLabelColour));
         g.setFont(juce::Font(juce::FontOptions(10.5f, juce::Font::bold)));
-        g.drawText(active ? "T" : "M", 0, 0, button.getWidth(), 12,
+        g.drawText(freezeSyncLed ? "S" : active ? "T" : "M",
+                   0, 0, button.getWidth(), 12,
                    juce::Justification::centred, false);
         return;
     }
@@ -3523,7 +3628,10 @@ void AfterglowAudioProcessorEditor::LookAndFeel::drawToggleButton(
         {
             g.setFont(juce::Font(juce::FontOptions(9.0f, juce::Font::bold)));
             g.drawFittedText(button.getButtonText(),
-                             button.getLocalBounds().reduced(5, 2),
+                             (static_cast<bool>(button.getProperties().getWithDefault(
+                                 "hasSequencerPower", false))
+                                 ? button.getLocalBounds().withTrimmedLeft(16)
+                                 : button.getLocalBounds()).reduced(5, 2),
                              juce::Justification::centred, 1);
         }
         else if (rangeLinkIcon)
@@ -3905,9 +4013,18 @@ AfterglowAudioProcessorEditor::AfterglowAudioProcessorEditor(AfterglowAudioProce
     addDial("diffusionSize", "DIFF SIZE", "Sets the diffusion-cloud span without moving the selected delay taps.");
     modulationAmountDial = addDial("modulationAmount", "MOD AMT", "Depth of stereo delay-time movement in the selected mode.");
     addDial("modulationRate", "MOD RATE", "Sets modulation speed, including LoFi drift, Crystal triangle motion and the Phaser notch sweep.");
-    mixDial = addDial("mix", "MIX", "0% is fully dry, 50% is an equal mix and 100% is fully wet. The centre has a tactile detent.");
+    mixDial = addDial("mix", "MIX", "-100% is dry, 0% is an equal mix and +100% is wet. The centre has a tactile detent.");
     mixDial->slider.setCentreDetent(50.0, 2.0);
     mixDial->slider.setDoubleClickReturnValue(true, 50.0);
+    mixDial->slider.textFromValueFunction = [](double value)
+    {
+        const double signedValue = 2.0 * value - 100.0;
+        return juce::String(signedValue > 0.0 ? "+" : "")
+            + juce::String(signedValue, 1) + "%";
+    };
+    mixDial->slider.valueFromTextFunction = [](const juce::String& text)
+    { return juce::jlimit(0.0, 100.0, 50.0 + 0.5 * text.getDoubleValue()); };
+    mixDial->slider.updateText();
     lowCutDial = addDial("lowCut", "LO CUT", "Remove low frequencies from every echo, including the first. At minimum this filter is bypassed.");
     highCutDial = addDial("highCut", "HI CUT", "Remove high frequencies from every echo, including the first. At maximum this filter is bypassed.");
     auto* outputDial = addDial("output", "OUT", "Adjust the final output level. The 0 dB centre position has a tactile detent.");
@@ -4034,14 +4151,14 @@ AfterglowAudioProcessorEditor::AfterglowAudioProcessorEditor(AfterglowAudioProce
             const bool active = ! freezeButton.getToggleState();
             setFreezeActiveFromUi(active);
             information.setText(active
-                ? "FREEZE: ON | New input is excluded while the captured delay cycle repeats without decay.\nClick FREEZE again to release it and return smoothly to the live delay tail."
-                : "FREEZE: OFF | New input has returned and FDBK again controls the repeat decay.",
+                ? "FREEZE: ON | The recent wet output loops without decay.\nClick FREEZE again to fade back to the continuously running delay."
+                : "FREEZE: OFF | The wet loop fades back to the live delay tail.",
                 juce::dontSendNotification);
         }
         else
         {
             information.setText(
-                "FREEZE: RELEASED | New input and the stored FDBK value have returned smoothly.\nHold FREEZE whenever you want to sustain the current delay without admitting new audio.",
+                "FREEZE: RELEASED | The captured wet output fades back to the live delay.\nHold FREEZE to repeat recent wet sound without changing the feedback path.",
                 juce::dontSendNotification);
         }
     };
@@ -4218,10 +4335,76 @@ AfterglowAudioProcessorEditor::AfterglowAudioProcessorEditor(AfterglowAudioProce
         juce::Slider::NoTextBox, false, 0, 0);
     browserMixDial->slider.setCentreDetent(50.0, 2.0);
     browserMixDial->slider.setDoubleClickReturnValue(true, 50.0);
+    browserMixDial->slider.textFromValueFunction = mixDial->slider.textFromValueFunction;
+    browserMixDial->slider.valueFromTextFunction = mixDial->slider.valueFromTextFunction;
     browserMixDial->slider.setTooltip(
         "Adjust Mix while the preset browser is open");
     browserMixDial->slider.setVisible(false);
     browserMixDial->label.setVisible(false);
+
+    freezeBufferDial = addDial("freezeBuffer", "FRZ BUF",
+        "Length of the captured wet loop, 20–1000 ms. It can be resized while frozen; Sync does not affect Buffer.");
+    freezeBufferDial->label.setText("BUF", juce::dontSendNotification);
+    freezeBufferDial->slider.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
+    freezeTimeDial = addDial("freezeTime", "FRZ TIME",
+        "Maximum Freeze duration; INF holds until released. Sync selects musical lengths up to eight bars.");
+    freezeTimeDial->label.setText("TIME", juce::dontSendNotification);
+    freezeTimeDial->slider.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
+    freezeTimeDial->slider.textFromValueFunction = [this](double value)
+    {
+        if (value <= 0.0) return juce::String("INF");
+        if (freezeSyncButton.getToggleState())
+            return juce::String(afterglow::freeze::freezeNoteFor(static_cast<float>(value)).text);
+        return juce::String(value, 1) + " s";
+    };
+    freezeTimeDial->slider.valueFromTextFunction = [this](const juce::String& text)
+    {
+        const auto trimmed = text.trim();
+        if (trimmed.equalsIgnoreCase("INF")) return 0.0;
+        if (freezeSyncButton.getToggleState())
+            for (const auto& note : afterglow::freeze::freezeNotes)
+                if (trimmed.equalsIgnoreCase(note.text))
+                    return static_cast<double>(note.position);
+        return trimmed.getDoubleValue();
+    };
+    freezeTimeDial->slider.updateText();
+    for (auto* dial : { freezeBufferDial, freezeTimeDial })
+        dial->slider.onValueChange = [this, dial]
+        {
+            const auto value = dial->slider.getTextFromValue(dial->slider.getValue())
+                + (dial == freezeBufferDial ? " ms" : "");
+            information.setText(
+                juce::String(dial == freezeBufferDial ? "FREEZE BUFFER: " : "FREEZE TIME: ")
+                    + value + "\n"
+                    + (dial == freezeBufferDial
+                        ? "Length of the captured wet loop (20–1000 ms)."
+                        : "Hold duration; Sync selects tempo divisions or INF."),
+                juce::dontSendNotification);
+        };
+    freezeSyncButton.setButtonText("");
+    freezeSyncButton.setName("Freeze Sync");
+    freezeSyncButton.setClickingTogglesState(true);
+    freezeSyncButton.setColour(juce::ToggleButton::textColourId, knobLabelColour);
+    freezeSyncButton.getProperties().set("activeColour", tempoSyncLedColour.toString());
+    freezeSyncButton.getProperties().set("freezeSyncLed", true);
+    freezeSyncButton.setTooltip("Freeze Sync: synchronise the Time knob to host tempo and time signature. Buffer remains in milliseconds.");
+    content.addAndMakeVisible(freezeSyncButton);
+    if (auto* parameter = processor.parameters.getParameter("freezeSync"))
+    {
+        freezeSyncAttachment = std::make_unique<juce::ParameterAttachment>(
+            *parameter, [this](float value)
+            {
+                freezeSyncButton.setToggleState(value >= 0.5f, juce::dontSendNotification);
+                freezeTimeDial->slider.updateText();
+            }, nullptr);
+        freezeSyncButton.onClick = [this]
+        {
+            freezeSyncAttachment->setValueAsCompleteGesture(
+                freezeSyncButton.getToggleState() ? 1.0f : 0.0f);
+            freezeTimeDial->slider.updateText();
+        };
+        freezeSyncAttachment->sendInitialUpdate();
+    }
 
     const auto trackLockedMix = [this](Dial& dial)
     {
@@ -4775,12 +4958,23 @@ AfterglowAudioProcessorEditor::AfterglowAudioProcessorEditor(AfterglowAudioProce
     sequencerButton.getProperties().set("activeColour",
                                         knobIndicatorColour.toString());
     sequencerButton.getProperties().set("outlinedActiveStyle", true);
+    sequencerButton.getProperties().set("hasSequencerPower", true);
     sequencerButton.setTooltip("Show or hide the sequencer");
     sequencerButton.onClick = [this]
     {
         setSequencerOpen(sequencerButton.getToggleState());
     };
     content.addAndMakeVisible(sequencerButton);
+    sequencerPowerButton.setName("Sequencer On");
+    sequencerPowerButton.setTooltip("Enable or disable sequencer modulation");
+    sequencerPowerButton.setClickingTogglesState(true);
+    sequencerPowerButton.getProperties().set("midiParameterId", "sequencerEnabled");
+    sequencerPowerButton.getProperties().set("statusLedOnly", true);
+    sequencerPowerButton.getProperties().set("ledDiameter", 8.0f);
+    sequencerPowerButton.getProperties().set("activeColour", powerLedColour.toString());
+    sequencerButton.addAndMakeVisible(sequencerPowerButton);
+    sequencerPowerAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
+        processor.parameters, "sequencerEnabled", sequencerPowerButton);
 
     midiLearnOverlay = std::make_unique<MidiLearnOverlay>(*this);
     content.addChildComponent(*midiLearnOverlay);
@@ -4924,6 +5118,17 @@ void AfterglowAudioProcessorEditor::mouseEnter(
             title = "LEFT TIME";
         else if (dial.get() == rightTimeDial)
             title = "RIGHT TIME";
+        else if (dial.get() == freezeBufferDial || dial.get() == freezeTimeDial)
+        {
+            const auto isBuffer = dial.get() == freezeBufferDial;
+            information.setText(
+                juce::String(isBuffer ? "FREEZE BUFFER: " : "FREEZE TIME: ")
+                    + dial->slider.getTextFromValue(dial->slider.getValue())
+                    + (isBuffer ? " ms\nLength of the captured wet loop."
+                                : "\nHold duration; Sync selects musical values."),
+                juce::dontSendNotification);
+            return;
+        }
         information.setText(title + "\n" + dial->help,
                             juce::dontSendNotification);
         return;
@@ -5212,7 +5417,10 @@ void AfterglowAudioProcessorEditor::updatePresetBrowserVisibility()
 {
     for (const auto& dial : dials)
     {
-        const bool visible = dial.get() == themeDial
+        const bool visible = (dial.get() == freezeBufferDial
+                || dial.get() == freezeTimeDial)
+            ? true
+            : dial.get() == themeDial
             ? ! presetBrowserOpen
             : (dial.get() == browserMixDial
                 ? presetBrowserOpen : ! presetBrowserOpen);
@@ -6909,7 +7117,7 @@ void AfterglowAudioProcessorEditor::updateModeControlState()
         information.setText("MODE: COLOUR | Independent virtual-clock heads follow Left and Right Time with a continuous Doppler glide\nAGE morphs the exact clean delay into smoother companding, softer bandwidth and restrained asymmetric colour.",
                             juce::dontSendNotification);
     else if (selectedMode == 20)
-        information.setText("MODE: TWIN TAPE | Two independent variable-speed tape heads can run forward or reverse at half, normal or double speed\nAGE, SHINE and GAIN are separate per head; Freeze keeps all head controls live over the captured loops.",
+        information.setText("MODE: TWIN TAPE | Two independent variable-speed tape heads can run forward or reverse at half, normal or double speed\nAGE, SHINE and GAIN are separate per head; Freeze loops the resulting wet sound.",
                             juce::dontSendNotification);
     else if (selectedMode == 21)
         information.setText("MODE: GRAIN | Four overlapping forward grains turn each delay into a smooth pitch-moving texture\nSHIFT/DETUNE set pitch; AGE shortens and scatters the grains while MOD controls their moving spread.",
@@ -7154,17 +7362,28 @@ void AfterglowAudioProcessorEditor::resized()
             static_cast<float>(logoImage.getWidth()) * logoScale);
     }
     logoMenuButton.setBounds(22, 5, logoClickWidth, 43);
-    versionLabel.setBounds(designWidth - 65, 2, 66, 12);
+    versionLabel.setBounds(designWidth - 54, 2, 54, 12);
     modeLabel.setBounds(204, 17, 38, 20);
     modeBox.setBounds(242, 13, 100, 26);
     distortionTypeLabel.setBounds(348, 17, 34, 20);
     distortionTypeBox.setBounds(382, 13, 106, 26);
     freezeButton.setBounds(496, 13, 26, 26);
     freezeModeButton.setBounds(525, 13, 16, 26);
-    currentPresetLabel.setBounds(612, 13, 96, 26);
-    previousPresetButton.setBounds(708, 13, 21, 26);
-    nextPresetButton.setBounds(729, 13, 21, 26);
-    presetBrowserButton.setBounds(756, 13, 26, 26);
+    if (freezeBufferDial != nullptr)
+    {
+        freezeBufferDial->label.setBounds(542, 2, 30, 11);
+        freezeBufferDial->slider.setBounds(545, 15, 24, 28);
+    }
+    if (freezeTimeDial != nullptr)
+    {
+        freezeTimeDial->label.setBounds(574, 2, 30, 11);
+        freezeTimeDial->slider.setBounds(577, 15, 24, 28);
+    }
+    freezeSyncButton.setBounds(605, 13, 16, 26);
+    currentPresetLabel.setBounds(627, 13, 96, 26);
+    previousPresetButton.setBounds(723, 13, 21, 26);
+    nextPresetButton.setBounds(744, 13, 21, 26);
+    presetBrowserButton.setBounds(771, 13, 26, 26);
     componentThemeButton.setBounds(
         presetBrowserButton.getRight() + 6,
         presetBrowserButton.getY(),
@@ -7179,16 +7398,16 @@ void AfterglowAudioProcessorEditor::resized()
     twinTapeCharacterPageButton.setBounds(762, 137, 18, 18);
     if (themeDial != nullptr)
     {
-        themeDial->label.setBounds(designWidth - 118, 2, 58, 12);
-        themeDial->slider.setBounds(designWidth - 104, 16, 30, 30);
+        themeDial->label.setBounds(designWidth - 103, 2, 58, 12);
+        themeDial->slider.setBounds(designWidth - 89, 16, 30, 30);
     }
     if (browserMixDial != nullptr)
     {
-        browserMixDial->label.setBounds(designWidth - 118, 2, 58, 12);
-        browserMixDial->slider.setBounds(designWidth - 104, 16, 30, 30);
+        browserMixDial->label.setBounds(designWidth - 103, 2, 58, 12);
+        browserMixDial->slider.setBounds(designWidth - 89, 16, 30, 30);
     }
     mixLockButton.setBounds(891, 66, 14, 14);
-    bypassButton.setBounds(designWidth - 49, 14, 34, 34);
+    bypassButton.setBounds(designWidth - 44, 14, 34, 34);
     presetFolderLabel.setBounds(28, 66, 252, 14);
     presetListLabel.setBounds(298, 66, 560, 14);
     presetFolderTree.setBounds(26, 82, 256, 168);
@@ -7197,13 +7416,14 @@ void AfterglowAudioProcessorEditor::resized()
     presetSaveAsButton.setBounds(870, 130, 26, 26);
     presetOpenFolderButton.setBounds(870, 175, 26, 26);
     information.setBounds(25, 236, 640, 28);
-    echoOffsetLabel.setBounds(674, 233, 116, 11);
-    echoOffsetSlider.setBounds(674, 244, 116, 20);
-    midiLearnButton.setBounds(800, 236, 26, 26);
-    randomButton.setBounds(836, 236, 26, 26);
-    sequencerButton.setBounds(presetBrowserOpen ? 865 : 872,
+    echoOffsetLabel.setBounds(664, 233, 116, 11);
+    echoOffsetSlider.setBounds(664, 244, 116, 20);
+    midiLearnButton.setBounds(790, 236, 26, 26);
+    randomButton.setBounds(826, 236, 26, 26);
+    sequencerButton.setBounds(presetBrowserOpen ? 865 : 862,
                               presetBrowserOpen ? 220 : 236,
-                              36, 26);
+                              46, 26);
+    sequencerPowerButton.setBounds(2, 3, 16, 20);
     if (midiLearnOverlay != nullptr)
     {
         midiLearnOverlay->setBounds(content.getLocalBounds());
@@ -7218,7 +7438,6 @@ void AfterglowAudioProcessorEditor::resized()
                                   designWidth - 16,
                                   expandedDesignHeight
                                       - collapsedDesignHeight - 8);
-
     if (isShowing() && ! presetBrowserOpen
         && getWidth() != observedEditorWidth)
     {

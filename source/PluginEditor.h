@@ -61,6 +61,63 @@ private:
             }
 
             juce::Slider::mouseDown(event);
+            fineDragging = event.mods.isLeftButtonDown() && event.mods.isShiftDown();
+            fineLastPosition = event.position;
+            fineContinuousProportion = valueToProportionOfLength(getValue());
+        }
+
+        void mouseDrag(const juce::MouseEvent& event) override
+        {
+            // Shift can be pressed after a normal drag has already begun.
+            // Take over from the actual current value, never the original
+            // mouse-down position, so changing precision does not jump.
+            if (! fineDragging && event.mods.isLeftButtonDown()
+                && event.mods.isShiftDown())
+            {
+                fineDragging = true;
+                fineLastPosition = event.position;
+                fineContinuousProportion = valueToProportionOfLength(getValue());
+                return;
+            }
+            if (! fineDragging)
+            {
+                juce::Slider::mouseDrag(event);
+                return;
+            }
+            const double travel = getSliderStyle() == juce::Slider::LinearHorizontal
+                ? static_cast<double>(event.position.x - fineLastPosition.x)
+                : static_cast<double>(fineLastPosition.y - event.position.y);
+            fineLastPosition = event.position;
+            fineContinuousProportion = juce::jlimit(0.0, 1.0,
+                fineContinuousProportion
+                    + travel / (event.mods.isShiftDown() ? 320.0 : 80.0));
+            setValue(proportionOfLengthToValue(fineContinuousProportion),
+                     juce::sendNotificationSync);
+        }
+
+        void mouseUp(const juce::MouseEvent& event) override
+        {
+            fineDragging = false;
+            juce::Slider::mouseUp(event);
+        }
+
+        void mouseWheelMove(const juce::MouseEvent& event,
+                            const juce::MouseWheelDetails& wheel) override
+        {
+            if (! event.mods.isShiftDown() || wheel.deltaY == 0.0f
+                || ! isEnabled())
+            {
+                juce::Slider::mouseWheelMove(event, wheel);
+                return;
+            }
+            const double direction = wheel.deltaY > 0.0f ? 1.0 : -1.0;
+            const double proportion = juce::jlimit(0.0, 1.0,
+                valueToProportionOfLength(getValue()) + direction * 0.005);
+            double nextValue = proportionOfLengthToValue(proportion);
+            if (getInterval() > 0.0
+                && std::abs(nextValue - getValue()) < getInterval() * 0.5)
+                nextValue = getValue() + direction * getInterval();
+            setValue(nextValue, juce::sendNotificationSync);
         }
 
         void mouseDoubleClick(const juce::MouseEvent& event) override
@@ -75,6 +132,9 @@ private:
         }
 
     private:
+        bool fineDragging = false;
+        juce::Point<float> fineLastPosition;
+        double fineContinuousProportion = 0.0;
         double centreDetent = 0.0;
         double detentRadius = 0.0;
         bool centreDetentEnabled = false;
@@ -263,6 +323,10 @@ private:
     std::unique_ptr<juce::ParameterAttachment> freezeAttachment;
     juce::ToggleButton freezeModeButton;
     std::unique_ptr<juce::ParameterAttachment> freezeModeAttachment;
+    Dial* freezeBufferDial = nullptr;
+    Dial* freezeTimeDial = nullptr;
+    dca::compactRadio::LedLabelToggle freezeSyncButton;
+    std::unique_ptr<juce::ParameterAttachment> freezeSyncAttachment;
     dca::compactRadio::LedLabelToggle linkButton { "Link L/R" };
     std::unique_ptr<juce::ParameterAttachment> linkAttachment;
     juce::ToggleButton syncLeftButton;
@@ -299,6 +363,9 @@ private:
     juce::ToggleButton randomButton { "!!!" };
     juce::ToggleButton midiLearnButton;
     juce::ToggleButton sequencerButton { "SEQ" };
+    juce::ToggleButton sequencerPowerButton;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment>
+        sequencerPowerAttachment;
     std::unique_ptr<SequencerPanel> sequencerPanel;
     std::unique_ptr<MidiLearnOverlay> midiLearnOverlay;
     std::unique_ptr<FolderTreeItem> presetFolderRoot;

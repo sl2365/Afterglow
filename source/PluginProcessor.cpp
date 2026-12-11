@@ -65,6 +65,37 @@ void setParameterActualValue(
     parameter->endChangeGesture();
 }
 
+// Keep Freeze Time's rotary travel and its inverse identical to Expanse.
+// The finite slope at INF avoids a large angular jump to the first 0.1 s.
+juce::NormalisableRange<float> freezeTimeTravelRange()
+{
+    constexpr float scale = 1.5f;
+    constexpr float step = 0.1f;
+    auto range = juce::NormalisableRange<float>(0.0f,
+        afterglow::freeze::freezeTimeMax,
+        [scale](float start, float end, float position)
+        {
+            if (position <= 0.0f) return start;
+            if (position >= 1.0f) return end;
+            return start + scale * std::expm1(
+                position * std::log1p((end - start) / scale));
+        },
+        [scale](float start, float end, float value)
+        {
+            if (value <= start) return 0.0f;
+            if (value >= end) return 1.0f;
+            return std::log1p((value - start) / scale)
+                / std::log1p((end - start) / scale);
+        },
+        [step](float start, float end, float value)
+        {
+            return juce::jlimit(start, end, start
+                + std::round((value - start) / step) * step);
+        });
+    range.interval = step;
+    return range;
+}
+
 namespace ParameterIds
 {
 constexpr auto timeL = "timeL";
@@ -123,6 +154,9 @@ constexpr auto output = "output";
 constexpr auto bypass = "bypass";
 constexpr auto freeze = "freeze";
 constexpr auto freezeToggle = "freezeToggle";
+constexpr auto freezeBuffer = "freezeBuffer";
+constexpr auto freezeTime = "freezeTime";
+constexpr auto freezeSync = "freezeSync";
 constexpr auto mode = "mode";
 constexpr auto distortionType = "distortionType";
 constexpr auto drive = "drive";
@@ -385,8 +419,7 @@ float noiseExcitationGain(float signal, float feedback,
                         signalActivity + regenerativeNoise * 0.25f);
 }
 
-float applyRegenerativeFeedbackColour(float sample, float feedback,
-                                      float freeze) noexcept
+float applyRegenerativeFeedbackColour(float sample, float feedback) noexcept
 {
     // Keep every setting through exact unity byte-for-byte unchanged.  Above
     // 100%, progressively add one shared unity-slope saturation after the
@@ -394,14 +427,12 @@ float applyRegenerativeFeedbackColour(float sample, float feedback,
     // the ability to self-oscillate, while the lower large-signal headroom
     // turns a clean limit cycle into a denser harmonic shape and prevents one
     // mode's generous internal headroom from dominating the regenerative
-    // range.  Freeze fades the stage out so its captured-loop behaviour is
-    // unaffected.
+    // range. Freeze holds the wet output independently of this feedback path.
     const float position = juce::jlimit(
         0.0f, 1.0f, (feedback - 1.0f) * 4.0f);
     const float smoothPosition = position * position
                                * (3.0f - 2.0f * position);
-    const float blend = smoothPosition
-                      * (1.0f - juce::jlimit(0.0f, 1.0f, freeze));
+    const float blend = smoothPosition;
     if (blend <= 0.0f)
         return sample;
 
@@ -684,6 +715,12 @@ void AfterglowAudioProcessor::processMidiControllers(
 
 void AfterglowAudioProcessor::handleAsyncUpdate()
 {
+    const auto expired = freezeExpiredGeneration.exchange(0, std::memory_order_acq_rel);
+    if (expired != 0 && expired == freezeGeneration.load(std::memory_order_acquire)
+        && load(raw.freeze) > 0.5f)
+        if (auto* parameter = parameters.getParameter(ParameterIds::freeze))
+            parameter->setValueNotifyingHost(0.0f);
+
     for (int cc = 0; cc < static_cast<int>(pendingMidiCcValues.size()); ++cc)
     {
         const int parameterIndex =
@@ -1559,6 +1596,18 @@ juce::AudioProcessorValueTreeState::ParameterLayout AfterglowAudioProcessor::cre
     layout.push_back(std::make_unique<APB>(juce::ParameterID(ParameterIds::bypass, 1), "Bypass", false));
     layout.push_back(std::make_unique<APB>(juce::ParameterID(ParameterIds::freeze, 1), "Freeze", false));
     layout.push_back(std::make_unique<APB>(juce::ParameterID(ParameterIds::freezeToggle, 1), "Freeze Toggle Mode", false));
+    auto freezeTimeRange = freezeTimeTravelRange();
+    layout.push_back(std::make_unique<APF>(juce::ParameterID(ParameterIds::freezeTime, 1), "Freeze Time", freezeTimeRange, 0.0f,
+        juce::AudioParameterFloatAttributes()
+            .withStringFromValueFunction([](float value, int) { return value <= 0.0f ? juce::String("INF") : juce::String(value, 1) + " s"; })
+            .withValueFromStringFunction([](const juce::String& text) { return text.trim().equalsIgnoreCase("INF") ? 0.0f : text.getFloatValue(); })));
+    auto freezeBufferRange = juce::NormalisableRange<float>(afterglow::freeze::freezeBufferMin,
+        afterglow::freeze::freezeBufferMax, 1.0f);
+    freezeBufferRange.setSkewForCentre(200.0f);
+    layout.push_back(std::make_unique<APF>(juce::ParameterID(ParameterIds::freezeBuffer, 1), "Freeze Buffer",
+        freezeBufferRange, afterglow::freeze::freezeBufferMax,
+        juce::AudioParameterFloatAttributes().withLabel("ms")));
+    layout.push_back(std::make_unique<APB>(juce::ParameterID(ParameterIds::freezeSync, 1), "Freeze Sync", false));
     layout.push_back(std::make_unique<APC>(juce::ParameterID(ParameterIds::mode, 1), "Mode", juce::StringArray{ "Digital", "Tape I", "Brigade", "HiFi", "Ghost", "Pitch", "Pitch Rev", "LoFi", "Crystal", "Phaser", "Pitch Lush", "Chromatic", "Analogue", "Chaotic", "Pure Reverse", "Chaotic Rev", "Forward Rev", "Tape II", "Colour", "Twin Tape", "Grain" }, 0));
     layout.push_back(std::make_unique<APC>(juce::ParameterID(ParameterIds::distortionType, 1), "Distortion Type", juce::StringArray{ "Soft Clip", "Saturation", "Tube", "Rectify", "Crackle", "Lightning", "Amp", "Bumpy", "Asym", "Razor", "Pixelated", "Comb", "Stressed", "Samurai", "Fresh", "Hard Clip", "Fuzz" }, 0));
     layout.push_back(std::make_unique<APF>(juce::ParameterID(ParameterIds::drive, 1), "Distortion Amount", juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 0.0f, percentageAttributes));
@@ -1602,7 +1651,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout AfterglowAudioProcessor::cre
         "Sequencer Range Link", false));
     layout.push_back(std::make_unique<APC>(
         juce::ParameterID("sequencerDirection", 1), "Sequencer Direction",
-        juce::StringArray { "Loop", "Bounce", "Reverse", "Played", "Random" }, 0));
+        juce::StringArray { "Loop", "Bounce", "Reverse", "Played", "Random", "Once" }, 0));
     layout.push_back(std::make_unique<APB>(
         juce::ParameterID("sequencerBipolar", 1), "Sequencer Bipolar", false));
     layout.push_back(std::make_unique<APB>(
@@ -1745,6 +1794,9 @@ void AfterglowAudioProcessor::bindParameterPointers()
     raw.bypass = bind(ParameterIds::bypass);
     raw.freeze = bind(ParameterIds::freeze);
     raw.freezeToggle = bind(ParameterIds::freezeToggle);
+    raw.freezeBuffer = bind(ParameterIds::freezeBuffer);
+    raw.freezeTime = bind(ParameterIds::freezeTime);
+    raw.freezeSync = bind(ParameterIds::freezeSync);
     raw.mode = bind(ParameterIds::mode);
     raw.distortionType = bind(ParameterIds::distortionType);
     raw.drive = bind(ParameterIds::drive);
@@ -2534,27 +2586,12 @@ void AfterglowAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlo
         diffusionWritePosition[stageIndex] = 0;
     }
 
-    const auto freezeBufferLength = static_cast<int>(
-        std::ceil(currentSampleRate * maximumFreezeSeconds)) + 8;
-    freezeBuffer.setSize(delayChannelCount, freezeBufferLength,
-                         false, true, false);
-    freezeBuffer.clear();
-    twinTapeCaptureBuffer.setSize(delayChannelCount, freezeBufferLength,
-                                  false, true, false);
-    twinTapeCaptureBuffer.clear();
-    freezeCaptureWritePosition = 0;
-    freezeCaptureValidSamples = 0;
-    freezeLoopStart.fill(0);
-    freezeReadPosition.fill(0);
-    freezeLoopLength.fill(1);
-    freezePlaybackActive = false;
-    twinTapeCaptureWritePosition = 0;
-    twinTapeCaptureValidSamples = 0;
-    twinTapeLoopStart.fill(0);
-    twinTapeLoopLength.fill(1);
-    twinTapeFreezePhase.fill(0.0f);
-    twinTapeFreezeActive = false;
+    wetFreeze.prepare(currentSampleRate);
+    freezeDuration.reset();
+    previousFreezeRequest = false;
+    freezeExpiredGeneration.store(0, std::memory_order_release);
     sequencerFreePhase = 0.0;
+    sequencerOnceRunning = false;
     sequencerHeldNotes = 0;
     sequencerPhraseTriggered = false;
     previousSequencerCanonical = 1.0f;
@@ -2696,7 +2733,6 @@ void AfterglowAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlo
     initialiseSmoother(mixValue, juce::jlimit(0.0f, 1.0f, load(raw.mix) * 0.01f));
     initialiseSmoother(outputGainValue, juce::Decibels::decibelsToGain(load(raw.output)));
     initialiseSmoother(bypassValue, load(raw.bypass) > 0.5f ? 1.0f : 0.0f);
-    initialiseSmoother(freezeValue, load(raw.freeze) > 0.5f ? 1.0f : 0.0f);
     initialiseSmoother(driveValue, juce::jlimit(0.0f, 1.0f, load(raw.drive) * 0.01f));
     currentDistortionType = juce::jlimit(
         0, distortionTypeCount - 1,
@@ -2934,22 +2970,11 @@ void AfterglowAudioProcessor::releaseResources()
     delayBuffer.setSize(0, 0);
     for (auto& stageBuffer : diffusionStageBuffer)
         stageBuffer.setSize(0, 0);
-    freezeBuffer.setSize(0, 0);
-    twinTapeCaptureBuffer.setSize(0, 0);
+    wetFreeze.reset();
+    freezeDuration.reset();
     writePosition = 0;
     diffusionWritePosition.fill(0);
-    freezeCaptureWritePosition = 0;
-    freezeCaptureValidSamples = 0;
-    freezeLoopStart.fill(0);
-    freezeReadPosition.fill(0);
-    freezeLoopLength.fill(1);
-    freezePlaybackActive = false;
-    twinTapeCaptureWritePosition = 0;
-    twinTapeCaptureValidSamples = 0;
-    twinTapeLoopStart.fill(0);
-    twinTapeLoopLength.fill(1);
-    twinTapeFreezePhase.fill(0.0f);
-    twinTapeFreezeActive = false;
+    previousFreezeRequest = false;
     pitchPhase = { 0.0f, 0.0f };
     reversePitchPhase = { 0.0f, 0.0f };
     lushPitchShiftPhase = { 0.0f, 0.0f };
@@ -3245,13 +3270,6 @@ void AfterglowAudioProcessor::resetTwinTapeState() noexcept
         twinTapeReverseTransport[head].velocitySamplesPerSecond = 0.0f;
     }
 
-    twinTapeCaptureBuffer.clear();
-    twinTapeCaptureWritePosition = 0;
-    twinTapeCaptureValidSamples = 0;
-    twinTapeLoopStart.fill(0);
-    twinTapeLoopLength.fill(1);
-    twinTapeFreezePhase.fill(0.0f);
-    twinTapeFreezeActive = false;
     twinTapeForwardPhase = {};
     twinTapeReversePhase = {};
     twinTapeLowpassState = {};
@@ -3276,23 +3294,13 @@ void AfterglowAudioProcessor::resetProcessingState() noexcept
     delayBuffer.clear();
     for (auto& stageBuffer : diffusionStageBuffer)
         stageBuffer.clear();
-    freezeBuffer.clear();
-    twinTapeCaptureBuffer.clear();
+    wetFreeze.reset();
+    freezeDuration.reset();
     writePosition = 0;
     diffusionWritePosition.fill(0);
-    freezeCaptureWritePosition = 0;
-    freezeCaptureValidSamples = 0;
-    freezeLoopStart.fill(0);
-    freezeReadPosition.fill(0);
-    freezeLoopLength.fill(1);
-    freezePlaybackActive = false;
-    twinTapeCaptureWritePosition = 0;
-    twinTapeCaptureValidSamples = 0;
-    twinTapeLoopStart.fill(0);
-    twinTapeLoopLength.fill(1);
-    twinTapeFreezePhase.fill(0.0f);
-    twinTapeFreezeActive = false;
+    previousFreezeRequest = false;
     sequencerFreePhase = 0.0;
+    sequencerOnceRunning = false;
     sequencerHeldNotes = 0;
     sequencerPhraseTriggered = false;
     previousSequencerCanonical = 1.0f;
@@ -3419,52 +3427,6 @@ float AfterglowAudioProcessor::readColourDelaySample(
     const float b = y0 - 2.5f * y1 + 2.0f * y2 - 0.5f * y3;
     const float c = 0.5f * (y3 - y0) + 1.5f * (y1 - y2);
     return ((c * fraction + b) * fraction + a) * fraction + y1;
-}
-
-float AfterglowAudioProcessor::readTwinTapeFrozenSample(
-    int head, int channel, float phase, bool reverse) const noexcept
-{
-    const int bufferLength = twinTapeCaptureBuffer.getNumSamples();
-    if (bufferLength < 8)
-        return 0.0f;
-
-    const auto headIndex = static_cast<size_t>(juce::jlimit(
-        0, delayChannelCount - 1, head));
-    channel = juce::jlimit(0, delayChannelCount - 1, channel);
-    const int loopLength = juce::jlimit(
-        2, bufferLength - 2, twinTapeLoopLength[headIndex]);
-
-    const auto readAtPhase = [this, bufferLength, loopLength, headIndex,
-                              channel, reverse](float readPhase)
-    {
-        readPhase -= std::floor(readPhase);
-        const float directedPhase = reverse ? 1.0f - readPhase : readPhase;
-        float position = static_cast<float>(twinTapeLoopStart[headIndex])
-                       + directedPhase * static_cast<float>(loopLength - 1);
-        while (position >= static_cast<float>(bufferLength))
-            position -= static_cast<float>(bufferLength);
-        while (position < 0.0f)
-            position += static_cast<float>(bufferLength);
-        const int indexA = static_cast<int>(position);
-        const int indexB = indexA + 1 < bufferLength ? indexA + 1 : 0;
-        const float fraction = position - static_cast<float>(indexA);
-        const float first = twinTapeCaptureBuffer.getSample(channel, indexA);
-        const float second = twinTapeCaptureBuffer.getSample(channel, indexB);
-        return first + fraction * (second - first);
-    };
-
-    phase -= std::floor(phase);
-    float secondPhase = phase + 0.5f;
-    if (secondPhase >= 1.0f)
-        secondPhase -= 1.0f;
-    const float gainA = 0.5f - 0.5f * std::cos(
-        juce::MathConstants<float>::twoPi * phase);
-    const float gainB = 0.5f - 0.5f * std::cos(
-        juce::MathConstants<float>::twoPi * secondPhase);
-    return sanitiseSample(
-        (readAtPhase(phase) * gainA + readAtPhase(secondPhase) * gainB)
-            / juce::jmax(0.001f, gainA + gainB),
-        16.0f);
 }
 
 float AfterglowAudioProcessor::readDigitalDelay(int channel, float modulationSamples)
@@ -3654,9 +3616,12 @@ float AfterglowAudioProcessor::processDiffusion(float sample, int channel,
 {
     if (channel < 0 || channel >= delayChannelCount
         || bank < 0 || bank >= diffusionBankCount
-        || amount < 0.01f || spanSamples < 4.0f)
+        || spanSamples < 4.0f)
         return sample;
 
+    // Keep each all-pass bank fed even while its audible mix is zero.
+    // Otherwise the advancing write heads expose stale samples when DIFF AMT
+    // rises from zero, making only the upward adjustment click/glitch.
     const float safeAmount = diffusionCoefficientForAmount(amount);
     const float safeSpan = juce::jlimit(
         4.0f,
@@ -3668,10 +3633,12 @@ float AfterglowAudioProcessor::processDiffusion(float sample, int channel,
                            * maximumDiffusionModulationSeconds))
         * safeAmount * safeAmount;
     const double channelPhase = channel == 0 ? 0.0 : 0.173;
-    const float motionA = static_cast<float>(std::sin(
+    const float motionA = safeAmount <= 0.0f ? 0.0f
+        : static_cast<float>(std::sin(
         juce::MathConstants<double>::twoPi
             * (diffusionPhaseA + channelPhase))) * modulationDepth;
-    const float motionB = static_cast<float>(std::sin(
+    const float motionB = safeAmount <= 0.0f ? 0.0f
+        : static_cast<float>(std::sin(
         juce::MathConstants<double>::twoPi
             * (diffusionPhaseB - channelPhase))) * modulationDepth;
     float stageInput = sanitiseSample(sample, 16.0f);
@@ -3719,7 +3686,12 @@ float AfterglowAudioProcessor::processDiffusion(float sample, int channel,
         stageInput = sanitiseSample(stageOutput, 16.0f);
     }
 
-    return stageInput;
+    // With a zero coefficient the all-pass chain still acts as a delay.
+    // Smoothly introduce that path over the first 10% rather than suddenly
+    // switching from the undelayed sample to the complete cascade at 1%.
+    const float entry = juce::jlimit(0.0f, 1.0f, amount * 10.0f);
+    const float blend = entry * entry * (3.0f - 2.0f * entry);
+    return sample + (stageInput - sample) * blend;
 }
 
 float AfterglowAudioProcessor::nextNoiseSample(uint32_t& state) noexcept
@@ -3967,7 +3939,7 @@ void AfterglowAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
         resetProcessingState();
 
     const bool sequenceEnabled = load(raw.sequencerEnabled) >= 0.5f;
-    const bool sequenceProcessing = sequenceEnabled;
+    bool sequenceProcessing = sequenceEnabled;
     const bool timesLinked = load(raw.link) > 0.5f;
     const bool leftSynced = load(raw.syncL) > 0.5f;
     const bool rightSynced = timesLinked
@@ -3976,11 +3948,13 @@ void AfterglowAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
     const bool hostSync = load(raw.sequencerHostSync) >= 0.5f;
     const auto sequenceDirection
         = static_cast<afterglow::sequencer::Direction>(
-            juce::jlimit(0, 4, static_cast<int>(std::lround(
+            juce::jlimit(0, 5, static_cast<int>(std::lround(
                 load(raw.sequencerDirection)))));
+    const bool onceMode = sequenceDirection == afterglow::sequencer::Direction::once;
 
     juce::Optional<juce::AudioPlayHead::PositionInfo> hostPosition;
     if (leftSynced || rightSynced || multiTapSynced
+        || load(raw.freezeSync) > 0.5f
         || (sequenceEnabled && hostSync
             && sequenceDirection
                 != afterglow::sequencer::Direction::played))
@@ -3994,6 +3968,23 @@ void AfterglowAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
                 bpm = juce::jlimit(10.0, 1000.0, *hostBpm);
 
     sequencerPhraseTriggered = false;
+    int onceTriggerOffset = 0;
+    if (! sequenceEnabled || ! onceMode)
+        sequencerOnceRunning = false;
+    if (sequenceEnabled && onceMode)
+        for (const auto metadata : midi)
+            if (metadata.getMessage().isNoteOn())
+            {
+                sequencerPhraseTriggered = true;
+                onceTriggerOffset = juce::jlimit(0, sampleCount - 1,
+                                                metadata.samplePosition);
+            }
+    if (sequencerPhraseTriggered && onceMode)
+    {
+        sequencerOnceRunning = true;
+        previousSequencerCanonical = 0.5f;
+    }
+    sequenceProcessing = sequenceEnabled && (! onceMode || sequencerOnceRunning);
     if (sequenceEnabled
         && sequenceDirection == afterglow::sequencer::Direction::played)
     {
@@ -4078,10 +4069,9 @@ void AfterglowAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
     const double beatsPerStep = afterglow::sequencer::beatsForRate(sequenceRate);
     const double phaseIncrement = bpm > 0.0
         ? bpm / (60.0 * beatsPerStep * currentSampleRate) : 0.0;
-    if (sequenceEnabled
-        && sequenceDirection == afterglow::sequencer::Direction::played
-        && sequencerPhraseTriggered)
-        sequencerFreePhase = 0.0;
+    if (sequenceEnabled && sequencerPhraseTriggered)
+        sequencerFreePhase = onceMode
+            ? -static_cast<double>(onceTriggerOffset) * phaseIncrement : 0.0;
 
     double sequenceGatePhaseAtBlockStart = sequencerFreePhase;
     double sequencePhase = sequencerFreePhase
@@ -4089,6 +4079,7 @@ void AfterglowAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
                              * phaseIncrement;
     if (sequenceEnabled && hostSync
         && sequenceDirection != afterglow::sequencer::Direction::played
+        && ! onceMode
         && hostPosition.hasValue())
         if (const auto ppq = hostPosition->getPpqPosition())
             if (std::isfinite(*ppq))
@@ -4099,7 +4090,7 @@ void AfterglowAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
 
     if (sequenceEnabled)
         sequencerFreePhase += static_cast<double>(sampleCount) * phaseIncrement;
-    if (sequenceEnabled && sequencerFreePhase > 1048576.0)
+    if (sequenceEnabled && ! onceMode && sequencerFreePhase > 1048576.0)
         sequencerFreePhase = std::fmod(
             sequencerFreePhase,
             static_cast<double>(afterglow::sequencer::stepCount * 8));
@@ -4136,15 +4127,22 @@ void AfterglowAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
     const int sequenceGateMode = juce::jlimit(
         0, 3, juce::roundToInt(load(raw.sequencerGateMode)));
     int currentSequenceStep = -1;
-    float sequenceCanonical = 1.0f;
-    if (sequenceEnabled)
+    const int onceLength = lastSequenceStep - firstSequenceStep + 1;
+    const bool onceBlockRunning = onceMode && sequencerOnceRunning;
+    const bool sequenceActive = sequenceEnabled && (! onceMode
+        || (onceBlockRunning && sequencePhase >= 0.0 && sequencePhase < onceLength));
+    if (onceBlockRunning && sequencerFreePhase >= onceLength)
+        sequencerOnceRunning = false;
+    sequenceProcessing = sequenceActive;
+    float sequenceCanonical = onceMode ? 0.5f : 1.0f;
+    if (sequenceActive)
     {
         const auto position = afterglow::sequencer::positionForPhase(
             sequencePhase, lastSequenceStep - firstSequenceStep + 1,
             sequenceDirection);
         currentSequenceStep = firstSequenceStep + position.current;
     }
-    if (sequenceProcessing)
+    if (sequenceActive)
     {
         const float sequenceAttack = juce::jlimit(
             0.0f, 1.0f, modulatedSequenceControl(
@@ -4270,74 +4268,19 @@ void AfterglowAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
     multiTapBlend.setTargetValue(multiTapTarget ? 1.0f : 0.0f);
 
     const bool freezeRequested = load(raw.freeze) > 0.5f;
-    if (freezeRequested && selectedMode == ModeIndex::twinTape
-        && ! twinTapeFreezeActive
-        && twinTapeCaptureBuffer.getNumSamples() > 2)
-    {
-        const int captureLength = twinTapeCaptureBuffer.getNumSamples();
-        const int availableSamples = juce::jmax(
-            2, juce::jmin(twinTapeCaptureValidSamples,
-                          captureLength - 2));
-        for (int head = 0; head < delayChannelCount; ++head)
-        {
-            const auto index = static_cast<size_t>(head);
-            twinTapeLoopLength[index] = juce::jlimit(
-                2, availableSamples,
-                static_cast<int>(std::lround(targetDelay[index])));
-            int start = twinTapeCaptureWritePosition
-                      - twinTapeLoopLength[index];
-            while (start < 0)
-                start += captureLength;
-            twinTapeLoopStart[index] = start;
-            twinTapeFreezePhase[index] = 0.0f;
-        }
-        twinTapeFreezeActive = true;
-        freezePlaybackActive = false;
-    }
-    else if (freezeRequested && selectedMode != ModeIndex::twinTape
-        && ! freezePlaybackActive && freezeBuffer.getNumSamples() > 1)
-    {
-        std::array<float, delayChannelCount> freezePeriod = targetDelay;
-        if (multiTapTarget)
-        {
-            float longestTap = 1.0f;
-            for (size_t tap = 0; tap < multiTapCount; ++tap)
-                if (load(raw.tapEnabled[tap]) > 0.5f)
-                    longestTap = juce::jmax(longestTap, targetTapDelay[tap]);
-            freezePeriod.fill(longestTap);
-        }
-        else if (static_cast<int>(std::lround(load(raw.delayStyle)))
-                 == DelayStyleIndex::ratio)
-        {
-            // Ratio's unitary matrix couples both delay lines.  Capture one
-            // complete two-line circulation rather than unrelated periods.
-            freezePeriod.fill(targetDelay[0] + targetDelay[1]);
-        }
-        else if (load(raw.pingPong) > 0.5f)
-        {
-            // A Ping-Pong pattern completes only after both channel legs.
-            freezePeriod.fill(targetDelay[0] + targetDelay[1]);
-        }
-
-        const int freezeBufferLength = freezeBuffer.getNumSamples();
-        const int availableSamples = juce::jmax(
-            1, juce::jmin(freezeCaptureValidSamples,
-                          freezeBufferLength - 1));
-        for (int channel = 0; channel < delayChannelCount; ++channel)
-        {
-            const auto index = static_cast<size_t>(channel);
-            freezeLoopLength[index] = juce::jlimit(
-                1, availableSamples,
-                static_cast<int>(std::lround(freezePeriod[index])));
-            int start = freezeCaptureWritePosition - freezeLoopLength[index];
-            if (start < 0)
-                start += freezeBufferLength;
-            freezeLoopStart[index] = start;
-            freezeReadPosition[index] = 0;
-        }
-        freezePlaybackActive = true;
-    }
-
+    if (freezeRequested && ! previousFreezeRequest)
+        freezeGeneration.fetch_add(1, std::memory_order_acq_rel);
+    previousFreezeRequest = freezeRequested;
+    const bool freezeSync = load(raw.freezeSync) > 0.5f;
+    double freezeBeatsPerBar = 4.0;
+    if (freezeSync && hostPosition.hasValue())
+        if (const auto signature = hostPosition->getTimeSignature())
+            if (signature->numerator > 0 && signature->denominator > 0)
+                freezeBeatsPerBar = 4.0 * signature->numerator / signature->denominator;
+    wetFreeze.setBufferMilliseconds(load(raw.freezeBuffer));
+    freezeDuration.beginBlock(freezeRequested, load(raw.freezeTime),
+        currentSampleRate, freezeGeneration.load(std::memory_order_acquire),
+        freezeSync, bpm, freezeBeatsPerBar);
     setDigitalDelayTarget(0, straightTargetDelay[0]);
     setDigitalDelayTarget(1, straightTargetDelay[1]);
     tapeDelayL.setTargetValue(straightTargetDelay[0]);
@@ -4401,7 +4344,6 @@ void AfterglowAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
     outputGainValue.setTargetValue(juce::Decibels::decibelsToGain(
         sequenced(35, raw.output)));
     bypassValue.setTargetValue(load(raw.bypass) > 0.5f ? 1.0f : 0.0f);
-    freezeValue.setTargetValue(freezeRequested ? 1.0f : 0.0f);
     driveValue.setTargetValue(juce::jlimit(
         0.0f, 1.0f, sequenced(36, raw.drive) * 0.01f));
 
@@ -4558,13 +4500,6 @@ void AfterglowAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
 
     if (selectedMode != currentMode)
     {
-        // Twin Tape owns a separate freeze capture because its two heads can
-        // continue changing speed and direction while held.  Do not carry an
-        // active capture through another mode and accidentally reuse it when
-        // Twin Tape is selected again with Freeze still engaged.
-        if (selectedMode != ModeIndex::twinTape)
-            twinTapeFreezeActive = false;
-
         if (selectedMode == 0)
         {
             digitalTriangleState.fill(0.0f);
@@ -4881,10 +4816,8 @@ void AfterglowAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
         const float inputR = activeChannelCount > 1
                            ? sanitiseSample(output[1][sample], 64.0f)
                            : inputL;
-        const float freeze = freezeValue.getNextValue();
         const float normalFeedback = feedbackValue.getNextValue();
-        const float feedback = normalFeedback
-                             + (1.0f - normalFeedback) * freeze;
+        const float feedback = normalFeedback;
         const float spread = spreadValue.getNextValue();
 
         const float duckAmount = duckAmountValue.getNextValue();
@@ -4921,26 +4854,23 @@ void AfterglowAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
                 + (delayInputR - previousR) * distortionCrossfade;
         }
 
-        // Freeze excludes new input while the captured wet cycle takes over.
-        // The live engine also approaches unity underneath, then returns to
-        // the user's stored Feedback value when Freeze is released.
-        const float liveInputGain = 1.0f - freeze;
-        delayInputL *= liveInputGain;
-        delayInputR *= liveInputGain;
-
         float sequencerGateTarget = 1.0f;
-        if (sequenceEnabled)
+        if (sequenceActive || (onceBlockRunning && onceMode))
         {
             const double gatePhase = sequenceGatePhaseAtBlockStart
                 + static_cast<double>(sample) * phaseIncrement;
-            const auto gatePosition = afterglow::sequencer::positionForPhase(
-                gatePhase, lastSequenceStep - firstSequenceStep + 1,
-                sequenceDirection);
-            const int gateStep = firstSequenceStep + gatePosition.current;
-            sequencerGateTarget = afterglow::sequencer::gateStepTarget(
-                sequenceGateModes[static_cast<size_t>(gateStep)],
-                gatePosition.fraction, sequenceGateShortLength,
-                sequenceGateLongLength);
+            const bool gateActive = ! onceMode
+                || (gatePhase >= 0.0 && gatePhase < onceLength);
+            if (gateActive)
+            {
+                const auto gatePosition = afterglow::sequencer::positionForPhase(
+                    gatePhase, onceLength, sequenceDirection);
+                const int gateStep = firstSequenceStep + gatePosition.current;
+                sequencerGateTarget = afterglow::sequencer::gateStepTarget(
+                    sequenceGateModes[static_cast<size_t>(gateStep)],
+                    gatePosition.fraction, sequenceGateShortLength,
+                    sequenceGateLongLength);
+            }
         }
         sequencerGateGain += sequencerGateSmoothingCoefficient
             * (sequencerGateTarget - sequencerGateGain);
@@ -5542,22 +5472,6 @@ void AfterglowAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
                     float liveHead = forward
                                    + reverseBlend * (reversed - forward);
 
-                    if (twinTapeFreezeActive)
-                    {
-                        const float frozenForward =
-                            readTwinTapeFrozenSample(
-                                head, channel,
-                                twinTapeFreezePhase[headIndex], false);
-                        const float frozenReverse =
-                            readTwinTapeFrozenSample(
-                                head, channel,
-                                twinTapeFreezePhase[headIndex], true);
-                        const float frozen = frozenForward
-                            + reverseBlend
-                                * (frozenReverse - frozenForward);
-                        liveHead += freeze * (frozen - liveHead);
-                    }
-
                     auto& lowpass =
                         twinTapeLowpassState[headIndex][channelIndex];
                     const float sharedAgeCoefficient = shineCoefficient
@@ -5599,14 +5513,6 @@ void AfterglowAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
                 if (twinTapeAgePhase[headIndex] >= 1.0)
                     twinTapeAgePhase[headIndex] -= 1.0;
 
-                if (twinTapeFreezeActive)
-                {
-                    twinTapeFreezePhase[headIndex] += speedRatio
-                        / static_cast<float>(juce::jmax(
-                            2, twinTapeLoopLength[headIndex]));
-                    twinTapeFreezePhase[headIndex] -= std::floor(
-                        twinTapeFreezePhase[headIndex]);
-                }
             }
 
             const float separation = std::abs(spread);
@@ -5624,8 +5530,6 @@ void AfterglowAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
             twinTapeWet[1] = fullRight
                            + separation * (separatedRight - fullRight);
 
-            if (! freezeRequested && freeze <= 0.0001f)
-                twinTapeFreezeActive = false;
         }
 
         const float chromeTapeLowpassCoefficient =
@@ -6758,49 +6662,6 @@ void AfterglowAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
                 16.0f);
         }
 
-        // Freeze is a wet-loop capture rather than a request for nominal
-        // unity gain inside every mode.  Nominal unity still passes through
-        // mode filters, diffusion and nonlinearities, so many characterful
-        // presets otherwise lose their loop.  Replaying one complete recent
-        // delay cycle makes the hold independent of those losses; the live
-        // delay engine continues underneath for a natural release.
-        if (selectedMode != ModeIndex::twinTape
-            && freezePlaybackActive && freezeBuffer.getNumSamples() > 1)
-        {
-            const int freezeBufferLength = freezeBuffer.getNumSamples();
-            for (int channel = 0; channel < delayChannelCount; ++channel)
-            {
-                const auto index = static_cast<size_t>(channel);
-                int read = freezeLoopStart[index]
-                         + freezeReadPosition[index];
-                if (read >= freezeBufferLength)
-                    read -= freezeBufferLength;
-                const float frozen = freezeBuffer.getSample(channel, read);
-                wet[index] = sanitiseSample(
-                    wet[index] + freeze * (frozen - wet[index]), 16.0f);
-                feedbackWet[index] = sanitiseSample(
-                    feedbackWet[index]
-                        + freeze * (frozen - feedbackWet[index]),
-                    16.0f);
-
-                if (++freezeReadPosition[index] >= freezeLoopLength[index])
-                    freezeReadPosition[index] = 0;
-            }
-
-            if (! freezeRequested && freeze <= 0.0001f)
-                freezePlaybackActive = false;
-        }
-
-        if (! freezePlaybackActive && freezeBuffer.getNumSamples() > 1)
-        {
-            freezeBuffer.setSample(0, freezeCaptureWritePosition, wet[0]);
-            freezeBuffer.setSample(1, freezeCaptureWritePosition, wet[1]);
-            if (++freezeCaptureWritePosition >= freezeBuffer.getNumSamples())
-                freezeCaptureWritePosition = 0;
-            freezeCaptureValidSamples = juce::jmin(
-                freezeCaptureValidSamples + 1,
-                freezeBuffer.getNumSamples() - 1);
-        }
         for (int stage = 0; stage < diffusionStageCount; ++stage)
         {
             const auto stageIndex = static_cast<size_t>(stage);
@@ -6879,8 +6740,7 @@ void AfterglowAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
                 0.0f, 1.0f, (normalFeedback - 1.0f) / 0.067f);
             const float pitchTrimBlend = pitchTrimPosition
                 * pitchTrimPosition
-                * (3.0f - 2.0f * pitchTrimPosition)
-                * (1.0f - freeze);
+                * (3.0f - 2.0f * pitchTrimPosition);
             const float pitchLoopTrim = 1.0f
                 - pitchTrimBlend * pitchOctaves * 0.043f;
 
@@ -6932,7 +6792,7 @@ void AfterglowAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
                                    + twinTapeReturn * twinTapeAmount
                                    + grainReturn * grainAmount;
             feedbackReturn[index] = applyRegenerativeFeedbackColour(
-                modeReturn, normalFeedback, freeze);
+                modeReturn, normalFeedback);
             if (sequenceGateMode == 2)
                 feedbackReturn[index] *= sequencerGateGain;
         }
@@ -6941,23 +6801,6 @@ void AfterglowAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
             delayInputL + feedbackReturn[0],
             delayInputR + feedbackReturn[1]
         };
-        if (selectedMode == ModeIndex::twinTape
-            && ! twinTapeFreezeActive
-            && twinTapeCaptureBuffer.getNumSamples() > 2)
-        {
-            twinTapeCaptureBuffer.setSample(
-                0, twinTapeCaptureWritePosition,
-                sanitiseSample(next[0], 16.0f));
-            twinTapeCaptureBuffer.setSample(
-                1, twinTapeCaptureWritePosition,
-                sanitiseSample(next[1], 16.0f));
-            if (++twinTapeCaptureWritePosition
-                >= twinTapeCaptureBuffer.getNumSamples())
-                twinTapeCaptureWritePosition = 0;
-            twinTapeCaptureValidSamples = juce::jmin(
-                twinTapeCaptureValidSamples + 1,
-                twinTapeCaptureBuffer.getNumSamples() - 2);
-        }
         delayBuffer.setSample(0, writePosition, sanitiseSample(next[0], 16.0f));
         delayBuffer.setSample(1, writePosition, sanitiseSample(next[1], 16.0f));
 
@@ -6987,6 +6830,13 @@ void AfterglowAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
             audibleWet[1] *= sequencerGateGain;
         }
         applyOutputSafety(audibleWet[0], audibleWet[1]);
+        if (freezeDuration.process(wetFreeze, audibleWet[0], audibleWet[1]))
+        {
+            freezeExpiredGeneration.store(
+                freezeGeneration.load(std::memory_order_acquire),
+                std::memory_order_release);
+            triggerAsyncUpdate();
+        }
         const float mix = mixValue.getNextValue();
         const float outputGain = outputGainValue.getNextValue();
         const float processedL = outputGain * (inputL * (1.0f - mix) + audibleWet[0] * mix);
@@ -7007,6 +6857,8 @@ void AfterglowAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
 void AfterglowAudioProcessor::processBlockBypassed(
     juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
 {
+    wetFreeze.reset();
+    freezeDuration.reset();
     lastProcessBlockMs.store(
         juce::Time::getMillisecondCounter(), std::memory_order_relaxed);
     lastCallbackWasBypassed.store(true, std::memory_order_relaxed);

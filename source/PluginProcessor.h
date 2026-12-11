@@ -2,6 +2,7 @@
 
 #include <JuceHeader.h>
 #include "AfterglowSequencer.h"
+#include "AfterglowWetFreeze.h"
 #include "ThemePalette.h"
 #include <array>
 #include <optional>
@@ -127,7 +128,6 @@ private:
     static constexpr size_t phaserStageCount = 12;
     static constexpr double maximumDelaySeconds = 16.0;
     static constexpr double maximumDiffusionSeconds = maximumDelaySeconds;
-    static constexpr double maximumFreezeSeconds = maximumDelaySeconds * 2.0;
     static constexpr float maximumFeedback = 2.0f;
 
     using LinearSmoother = juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear>;
@@ -206,6 +206,9 @@ private:
         std::atomic<float>* bypass = nullptr;
         std::atomic<float>* freeze = nullptr;
         std::atomic<float>* freezeToggle = nullptr;
+        std::atomic<float>* freezeBuffer = nullptr;
+        std::atomic<float>* freezeTime = nullptr;
+        std::atomic<float>* freezeSync = nullptr;
         std::atomic<float>* mode = nullptr;
         std::atomic<float>* distortionType = nullptr;
         std::atomic<float>* drive = nullptr;
@@ -259,8 +262,6 @@ private:
     void resetProcessingState() noexcept;
     float readDelaySample(int channel, float delaySamples) const;
     float readColourDelaySample(int channel, float delaySamples) const;
-    float readTwinTapeFrozenSample(int head, int channel, float phase,
-                                   bool reverse) const noexcept;
     float readDigitalDelay(int channel, float modulationSamples);
     float readPitchDelay(int channel, float delaySamples,
                          float pitchRatio) noexcept;
@@ -345,26 +346,17 @@ private:
     juce::AudioBuffer<float> delayBuffer;
     std::array<juce::AudioBuffer<float>, diffusionStageCount>
         diffusionStageBuffer;
-    juce::AudioBuffer<float> freezeBuffer;
-    juce::AudioBuffer<float> twinTapeCaptureBuffer;
+    afterglow::freeze::WetFreeze wetFreeze;
+    afterglow::freeze::FreezeDuration freezeDuration;
+    std::atomic<uint32_t> freezeGeneration { 1 }, freezeExpiredGeneration { 0 };
+    bool previousFreezeRequest = false;
     int writePosition = 0;
     std::array<int, diffusionStageCount> diffusionWritePosition {};
-    int freezeCaptureWritePosition = 0;
-    int freezeCaptureValidSamples = 0;
-    std::array<int, delayChannelCount> freezeLoopStart {};
-    std::array<int, delayChannelCount> freezeReadPosition {};
-    std::array<int, delayChannelCount> freezeLoopLength { 1, 1 };
-    bool freezePlaybackActive = false;
-    int twinTapeCaptureWritePosition = 0;
-    int twinTapeCaptureValidSamples = 0;
-    std::array<int, delayChannelCount> twinTapeLoopStart {};
-    std::array<int, delayChannelCount> twinTapeLoopLength { 1, 1 };
-    std::array<float, delayChannelCount> twinTapeFreezePhase {};
-    bool twinTapeFreezeActive = false;
     std::atomic<int> activeSequencerStep { -1 };
     std::atomic<uint32_t> lastProcessBlockMs { 0 };
     std::atomic<bool> lastCallbackWasBypassed { false };
     double sequencerFreePhase = 0.0;
+    bool sequencerOnceRunning = false;
     int sequencerHeldNotes = 0;
     bool sequencerPhraseTriggered = false;
     float previousSequencerCanonical = 1.0f;
@@ -445,7 +437,6 @@ private:
     LinearSmoother mixValue;
     LinearSmoother outputGainValue;
     LinearSmoother bypassValue;
-    LinearSmoother freezeValue;
     LinearSmoother driveValue;
     LinearSmoother distortionTypeCrossfade;
     LinearSmoother ageValue;

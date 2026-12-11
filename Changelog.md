@@ -1,5 +1,43 @@
 # Afterglow — Changelog
 
+## 1.95.5 — Expanse Freeze Time Travel — 11 December 2026
+
+- Matched Expanse's offset-logarithmic Freeze Time knob travel, including its inverse and 0.1-second steps. INF, the 0.1–30-second values, tempo-synced choices and hold timing remain unchanged; the control now moves smoothly from INF to the first finite value.
+
+## 1.95.4 — Diffusion Continuity and Header Spacing — 11 December 2026
+
+- Keep the diffusion all-pass buffers updated while DIFF AMT is at zero, preventing stale audio from surfacing when the control is increased. The zero setting remains audibly dry and nonzero diffusion retains its existing response.
+- Keep the small Freeze rotary rings within their own drawing bounds, shift the Preset-through-Theme header controls 5 px right without changing their sizes or spacing, and centre the version number over Bypass.
+
+## 1.95.3 — Diffusion Entry and Header Control Refinements — 11 December 2026
+
+- Blended the diffusion cascade in smoothly over the first 10% instead of suddenly switching to an already delayed signal at 1%; values above 10% retain the previous diffusion sound.
+- Allowed Shift fine adjustment to engage during an existing drag without jumping, with continuous accumulation across quantised steps; Shift-wheel gives at least one tick on discrete controls.
+- Rendered Freeze Sync with exactly the same label-and-LED layout and font as the neighbouring M/T switch, and reduced the two Freeze knobs slightly without moving the rest of the header.
+- Updated `- Build.bat` to use the portable CMake 4.5.1 path under `_Projects\_Tools`.
+
+## 1.95.2 — Compact Freeze Controls and Fine Editing — 11 December 2026
+
+- Removed the additional Freeze panel entirely. Buffer and Time are compact, permanently visible top-bar knobs beside the Freeze button, with an adjacent Sync LED. Shifted the existing preset controls and Theme group 10 px right and Power/version 5 px right without reducing their dimensions.
+- Added Shift-drag and Shift-wheel fine adjustment to rotary and other parameter sliders, including delay, Freeze and sequencer controls; kept normal adjustment, middle-click Init and left-double-click preset reset. Target Depth wheel adjustment also supports Shift fine steps.
+- Show the current Freeze Buffer/Time value in the existing help strip on hover and adjustment, since the compact header knobs do not have separate value fields.
+
+## 1.95.1 — Freeze Capture and MIDI Outline — 11 December 2026
+
+- Gave the header SEQ power LED its own MIDI-learn outline beside the connected SEQ button outline, while retaining one shared on/off parameter.
+- Sorted Direction alphabetically without changing saved option IDs or sequence playback.
+- Reworked Freeze to capture the final wet output using Expanse's one-second stereo history, crossfaded loop seam, 50 ms activation/release fades and 10 ms buffer-resize transition. Captured clicks no longer recirculate through feedback.
+- Added Freeze Buffer (20–1000 ms), Time (INF or 0.1–30 s), and host-tempo Sync (through eight bars) in a compact collapsible panel below the main GUI, accessible from the header FRZ button. Timed release notifies the host from the message thread.
+
+## 1.95.0 — Sequencer Interaction and Freeze Loop Seam — 11 December 2026
+
+- Added step mouse-wheel editing and step-value tooltip feedback while keeping the existing usage guidance.
+- Added MIDI-note-triggered Once playback, with the play position stopping after the selected range, and changed step and Gate cursors to the standard pointer.
+- Added a compact green sequencer power LED to the 46 px SEQ show/hide button; the sequencer ON LED is now green and Host Sync is orange.
+- Changed sequencer DEPTH and OFFSET faders into small bipolar rotaries.
+- Displayed the existing Mix parameter as -100% dry, 0% centred and +100% wet on both main and browser controls without changing its DSP or saved parameter range.
+- Crossfaded the captured Freeze loop seam to reduce clicks at wraparound. Freeze Buffer/Time controls await a definition of their intended relationship.
+
 ## 1.94.2 — Compact Freeze Mode — 8 December 2026
 
 - Replaced the separate Momentary/Toggle caption with Expanse's compact switch beside Freeze: `M` above an unlit LED for momentary and `T` above a green lit LED for toggle. The existing Freeze parameter and hold/latch behaviour are unchanged.
