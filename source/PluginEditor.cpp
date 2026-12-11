@@ -2059,8 +2059,10 @@ public:
         longGateSlider.setDoubleClickReturnValue(true, 0.90);
         configureKnob(peakSlider, -1.0, 1.0, 0.001);
         configureKnob(moveSlider, -1.0, 1.0, 0.001);
-        peakSlider.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
-        moveSlider.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
+        peakSlider.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 48, 14);
+        moveSlider.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 48, 14);
+        peakSlider.getProperties().set("templateSequencerKnob", true);
+        moveSlider.getProperties().set("templateSequencerKnob", true);
         peakSlider.setScrollWheelEnabled(true);
         moveSlider.setScrollWheelEnabled(true);
         peakSlider.setCentreDetent(0.0, 0.03);
@@ -2166,12 +2168,22 @@ public:
                 0, 13, juce::roundToInt(value)))]);
         };
         peakSlider.textFromValueFunction = moveSlider.textFromValueFunction
-            = [](double value) { return juce::String(value * 100.0, 0) + "%"; };
+            = [](double value)
+            {
+                const auto percent = value * 100.0;
+                if (std::abs(percent) < 0.05 || std::abs(percent) >= 99.95)
+                    return juce::String(juce::roundToInt(percent)) + "%";
+                return juce::String(percent, 1) + "%";
+            };
+        peakSlider.valueFromTextFunction = moveSlider.valueFromTextFunction
+            = [](const juce::String& text) { return juce::jlimit(-1.0, 1.0, 0.01 * static_cast<double>(text.getFloatValue())); };
         shortGateSlider.textFromValueFunction
             = longGateSlider.textFromValueFunction
             = [](double value) { return juce::String(value * 100.0, 0) + "%"; };
         attackSlider.updateText();
         releaseSlider.updateText();
+        peakSlider.updateText();
+        moveSlider.updateText();
 
         grid.onSaveRequested = [this] { saveUserSequence(); };
         userSequenceBox.setTextWhenNothingSelected("USER");
@@ -2370,8 +2382,8 @@ public:
         moveLabel.setBounds(149, 156, 64, 13);
         attackSlider.setBounds(24, 131, 52, 49);
         releaseSlider.setBounds(90, 131, 52, 49);
-        peakSlider.setBounds(166, 105, 30, 30);
-        moveSlider.setBounds(166, 173, 30, 30);
+        peakSlider.setBounds(159, 102, 44, 40);
+        moveSlider.setBounds(159, 170, 44, 40);
         nudgeLeft.setBounds(27, 204, 20, 20);
         nudgeRight.setBounds(53, 204, 20, 20);
         gateNudgeLeft.setBounds(93, 204, 20, 20);
@@ -3310,8 +3322,11 @@ void AfterglowAudioProcessorEditor::LookAndFeel::drawRotarySlider(
         position = juce::jlimit(0.0f, 1.0f, static_cast<float>(
             slider.getProperties()["animatedNormalised"]));
     const auto knobExtent = static_cast<float>(juce::jmin(width, height));
-    const auto radius = juce::jmin(knobExtent * 0.40f + 2.0f,
-                                   knobExtent * 0.5f - 2.0f);
+    const auto templateRadius = knobExtent * 0.40f + 2.0f;
+    const auto radius = static_cast<bool>(slider.getProperties().getWithDefault(
+        "templateSequencerKnob", false))
+        ? templateRadius
+        : juce::jmin(templateRadius, knobExtent * 0.5f - 2.0f);
     const auto centre = juce::Point<float>(static_cast<float>(x + width) * 0.5f,
                                            static_cast<float>(y + height) * 0.5f);
     const auto angle = startAngle + position * (endAngle - startAngle);
@@ -4003,7 +4018,7 @@ AfterglowAudioProcessorEditor::AfterglowAudioProcessorEditor(AfterglowAudioProce
     rightTimeDial->label.dragHandleRight = true;
     feedbackDial = addDial("feedback", "FDBK", "Controls repeat regeneration. Higher values lengthen the tail; 100% sustains and values above it regenerate.");
     addDial("cross", "CROSS", "0% repeats each channel into itself; 100% swaps Left and Right. Ping-Pong forces full cross-routing.");
-    auto* spreadDial = addDial("spread", "SPREAD", "Sets delayed stereo width: 0% is centred, +100% is full width and negative values reverse Left and Right.");
+    auto* spreadDial = addDial("spread", "SPREAD", "Sets delayed stereo width: 0% is centred, 100% is full width and negative values reverse Left and Right.");
     spreadDial->slider.setCentreDetent(0.0, 2.0);
     spreadDial->slider.setDoubleClickReturnValue(true, 0.0);
     addDial("duck", "DUCK", "Reduces audible delay while dry input is present. The feedback tail continues internally without attenuation.");
@@ -4013,14 +4028,13 @@ AfterglowAudioProcessorEditor::AfterglowAudioProcessorEditor(AfterglowAudioProce
     addDial("diffusionSize", "DIFF SIZE", "Sets the diffusion-cloud span without moving the selected delay taps.");
     modulationAmountDial = addDial("modulationAmount", "MOD AMT", "Depth of stereo delay-time movement in the selected mode.");
     addDial("modulationRate", "MOD RATE", "Sets modulation speed, including LoFi drift, Crystal triangle motion and the Phaser notch sweep.");
-    mixDial = addDial("mix", "MIX", "-100% is dry, 0% is an equal mix and +100% is wet. The centre has a tactile detent.");
+    mixDial = addDial("mix", "MIX", "-100% is dry, 0% is an equal mix and 100% is wet. The centre has a tactile detent.");
     mixDial->slider.setCentreDetent(50.0, 2.0);
     mixDial->slider.setDoubleClickReturnValue(true, 50.0);
     mixDial->slider.textFromValueFunction = [](double value)
     {
         const double signedValue = 2.0 * value - 100.0;
-        return juce::String(signedValue > 0.0 ? "+" : "")
-            + juce::String(signedValue, 1) + "%";
+        return juce::String(signedValue, 1) + "%";
     };
     mixDial->slider.valueFromTextFunction = [](const juce::String& text)
     { return juce::jlimit(0.0, 100.0, 50.0 + 0.5 * text.getDoubleValue()); };
@@ -7399,19 +7413,19 @@ void AfterglowAudioProcessorEditor::resized()
     if (themeDial != nullptr)
     {
         themeDial->label.setBounds(designWidth - 103, 2, 58, 12);
-        themeDial->slider.setBounds(designWidth - 89, 16, 30, 30);
+        themeDial->slider.setBounds(designWidth - 88, 16, 30, 30);
     }
     if (browserMixDial != nullptr)
     {
         browserMixDial->label.setBounds(designWidth - 103, 2, 58, 12);
-        browserMixDial->slider.setBounds(designWidth - 89, 16, 30, 30);
+        browserMixDial->slider.setBounds(designWidth - 88, 16, 30, 30);
     }
     mixLockButton.setBounds(891, 66, 14, 14);
     bypassButton.setBounds(designWidth - 44, 14, 34, 34);
     presetFolderLabel.setBounds(28, 66, 252, 14);
-    presetListLabel.setBounds(298, 66, 560, 14);
+    presetListLabel.setBounds(298, 66, 544, 14);
     presetFolderTree.setBounds(26, 82, 256, 168);
-    presetList.setBounds(296, 82, 564, 168);
+    presetList.setBounds(296, 82, 548, 168);
     presetSaveButton.setBounds(870, 85, 26, 26);
     presetSaveAsButton.setBounds(870, 130, 26, 26);
     presetOpenFolderButton.setBounds(870, 175, 26, 26);
@@ -7420,7 +7434,7 @@ void AfterglowAudioProcessorEditor::resized()
     echoOffsetSlider.setBounds(664, 244, 116, 20);
     midiLearnButton.setBounds(790, 236, 26, 26);
     randomButton.setBounds(826, 236, 26, 26);
-    sequencerButton.setBounds(presetBrowserOpen ? 865 : 862,
+    sequencerButton.setBounds(presetBrowserOpen ? 855 : 862,
                               presetBrowserOpen ? 220 : 236,
                               46, 26);
     sequencerPowerButton.setBounds(2, 3, 16, 20);

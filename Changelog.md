@@ -1,5 +1,41 @@
 # Afterglow — Changelog
 
+## 1.95.14 — Sequencer Depth and Offset Alignment — 11 December 2026
+
+- Matched the supplied Template v0.1.46 Depth/Offset control and text-box bounds and their rotary ring size without changing other knobs. Show exact zero as 0% and otherwise no more than one decimal place in both the knob and host parameter displays. Parameter range, resolution, and DSP remain unchanged.
+
+## 1.95.13 — Browser List Width — 11 December 2026
+
+- Matched the Template's preset list and PRESETS header widths, leaving clear space between the list and the browser action buttons. The previously corrected SEQ button remains in place.
+
+## 1.95.12 — Browser Sequencer Button Placement — 11 December 2026
+
+- Matched the Template's browser-open SEQ button position exactly, restoring clearance inside the browser panel without moving the button in normal view or changing other controls.
+
+## 1.95.11 — Browser Mix Alignment — 11 December 2026
+
+- Aligned the browser Mix knob to the exact same bounds as the top-bar Theme knob; neither label nor any other control moved.
+
+## 1.95.10 — Theme Knob Alignment — 11 December 2026
+
+- Moved only the top-bar Theme knob one pixel left at 100% zoom; its label and the browser Mix clone remain unchanged.
+
+## 1.95.9 — Theme Knob Alignment — 11 December 2026
+
+- Moved the top-bar Theme knob 2 px right at 100% zoom for visual alignment beneath its unchanged label. Applied the same offset to the browser's Mix knob occupying that position, without changing either control's size or behaviour.
+
+## 1.95.8 — Sequencer Percentage Readouts — 11 December 2026
+
+- Display Sequencer Depth and Offset as signed percentages with exactly one decimal place at the parameter and knob levels, rather than raw three-decimal values. Widened only their control hit areas to prevent clipped or compressed readouts while keeping the knobs centred and the 0.1% parameter resolution and Shift fine adjustment unchanged.
+
+## 1.95.7 — Bipolar Value Formatting — 11 December 2026
+
+- Removed redundant leading plus signs from positive bipolar knob values throughout Afterglow, including Mix (main and browser), Pitch Shift and Pitch Detune. Negative values retain their minus signs; Sequencer Depth/Offset and other bipolar controls already behaved this way. DSP, ranges and saved values are unchanged.
+
+## 1.95.6 — Sequencer Depth and Offset Values — 11 December 2026
+
+- Matched the Template's Depth and Offset sequencer controls: visible signed percentage values below the compact bipolar knobs, editable percentage input, and the same control bounds and text formatting. DSP and saved parameter values are unchanged.
+
 ## 1.95.5 — Expanse Freeze Time Travel — 11 December 2026
 
 - Matched Expanse's offset-logarithmic Freeze Time knob travel, including its inverse and 0.1-second steps. INF, the 0.1–30-second values, tempo-synced choices and hold timing remain unchanged; the control now moves smoothly from INF to the first finite value.

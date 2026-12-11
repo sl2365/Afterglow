@@ -1454,6 +1454,18 @@ juce::AudioProcessorValueTreeState::ParameterLayout AfterglowAudioProcessor::cre
         {
             return text.getFloatValue() * 0.01f;
         });
+    const auto signedSequencerAttributes = juce::AudioParameterFloatAttributes()
+        .withStringFromValueFunction([](float value, int)
+        {
+            const auto percent = value * 100.0f;
+            if (std::abs(percent) < 0.05f || std::abs(percent) >= 99.95f)
+                return juce::String(juce::roundToInt(percent)) + "%";
+            return juce::String(percent, 1) + "%";
+        })
+        .withValueFromStringFunction([](const juce::String& text)
+        {
+            return text.getFloatValue() * 0.01f;
+        });
     const auto millisecondAttributes = juce::AudioParameterFloatAttributes()
         .withLabel("ms")
         .withStringFromValueFunction([](float value, int)
@@ -1479,8 +1491,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout AfterglowAudioProcessor::cre
         .withLabel("st")
         .withStringFromValueFunction([](float value, int)
         {
-            const auto sign = value > 0.0f ? "+" : "";
-            return juce::String(sign) + juce::String(value, 2) + " st";
+            return juce::String(value, 2) + " st";
         })
         .withValueFromStringFunction([](const juce::String& text)
         {
@@ -1490,8 +1501,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout AfterglowAudioProcessor::cre
         .withLabel("st")
         .withStringFromValueFunction([](float value, int)
         {
-            const auto sign = value > 0.0f ? "+" : "";
-            return juce::String(sign) + juce::String(value, 3) + " st";
+            return juce::String(value, 3) + " st";
         })
         .withValueFromStringFunction([](const juce::String& text)
         {
@@ -1667,10 +1677,12 @@ juce::AudioProcessorValueTreeState::ParameterLayout AfterglowAudioProcessor::cre
         targetDepthAttributes));
     layout.push_back(std::make_unique<APF>(
         juce::ParameterID("sequencerPeak", 1), "Sequencer Depth",
-        juce::NormalisableRange<float>(-1.0f, 1.0f, 0.001f), 0.0f));
+        juce::NormalisableRange<float>(-1.0f, 1.0f, 0.001f), 0.0f,
+        signedSequencerAttributes));
     layout.push_back(std::make_unique<APF>(
         juce::ParameterID("sequencerMove", 1), "Sequencer Offset",
-        juce::NormalisableRange<float>(-1.0f, 1.0f, 0.001f), 0.0f));
+        juce::NormalisableRange<float>(-1.0f, 1.0f, 0.001f), 0.0f,
+        signedSequencerAttributes));
     layout.push_back(std::make_unique<APF>(
         juce::ParameterID("sequencerHue", 1), "Sequencer Hue",
         juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), 0.5f));
