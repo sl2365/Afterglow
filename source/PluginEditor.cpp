@@ -820,10 +820,12 @@ public:
             if (! graph.contains(event.position) || wheel.deltaY == 0.0f)
                 return;
             const int step = stepAt(event.position, graph);
-            auto* parameter = steps[static_cast<size_t>(step)];
+            auto* parameter = steps[static_cast<std::size_t>(step)];
             if (parameter == nullptr) return;
             const float minimum = polarityMode == 1 ? 0.0f : 0.5f;
-            const float delta = (wheel.deltaY > 0.0f ? 1.0f : -1.0f)
+            // Wheel movement follows the visible bar edge in every polarity.
+            const float direction = polarityMode == 2 ? -1.0f : 1.0f;
+            const float delta = direction * (wheel.deltaY > 0.0f ? 1.0f : -1.0f)
                 * (event.mods.isShiftDown() ? 0.005f : 0.025f);
             const float value = parameter->convertFrom0to1(parameter->getValue());
             setParameterActualValue(parameter, juce::jlimit(minimum, 1.0f, value + delta));
@@ -1154,6 +1156,13 @@ public:
                         afterglow::sequencer::targetDepthParameterId(slot));
             }
             setTooltip("Drop an Afterglow knob label here. The small knob sets that target's individual modulation depth.");
+        }
+
+        void visitMidiDepths(const std::function<void(juce::Component&, const juce::String&, juce::Rectangle<int>, bool)>& visit)
+        {
+            const auto slots = assignedSlots();
+            for (int row = 0; row < visibleRowCount() && row + firstVisibleRow < static_cast<int>(slots.size()); ++row)
+                visit(*this, afterglow::sequencer::targetDepthParameterId(slots[static_cast<std::size_t>(row + firstVisibleRow)]), depthBoundsForVisibleRow(row), true);
         }
 
         bool isInterestedInDragSource(const SourceDetails& details) override
@@ -1879,7 +1888,7 @@ public:
         luminanceSlider.setTooltip("Adjust only the luminance of the sequencer steps");
         attackSlider.setTooltip("Smooth the rising edge between sequence steps");
         releaseSlider.setTooltip("Smooth the falling edge between sequence steps");
-        peakSlider.setTooltip("Shrink or expand the sequence shape; 0% leaves it unchanged");
+        peakSlider.setTooltip("Move all steps toward neutral or full scale; 0% restores the original curve");
         moveSlider.setTooltip("Offset the complete sequence up or down");
         nudgeLeft.setTooltip("Move the step values one position left");
         nudgeRight.setTooltip("Move the step values one position right");
@@ -2059,8 +2068,8 @@ public:
         longGateSlider.setDoubleClickReturnValue(true, 0.90);
         configureKnob(peakSlider, -1.0, 1.0, 0.001);
         configureKnob(moveSlider, -1.0, 1.0, 0.001);
-        peakSlider.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 48, 14);
-        moveSlider.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 48, 14);
+        peakSlider.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 56, 14);
+        moveSlider.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 56, 14);
         peakSlider.getProperties().set("templateSequencerKnob", true);
         moveSlider.getProperties().set("templateSequencerKnob", true);
         peakSlider.setScrollWheelEnabled(true);
@@ -2171,9 +2180,9 @@ public:
             = [](double value)
             {
                 const auto percent = value * 100.0;
-                if (std::abs(percent) < 0.05 || std::abs(percent) >= 99.95)
-                    return juce::String(juce::roundToInt(percent)) + "%";
-                return juce::String(percent, 1) + "%";
+                return std::abs(percent) < 0.05
+                    ? juce::String("0%")
+                    : juce::String(percent, 1) + "%";
             };
         peakSlider.valueFromTextFunction = moveSlider.valueFromTextFunction
             = [](const juce::String& text) { return juce::jlimit(-1.0, 1.0, 0.01 * static_cast<double>(text.getFloatValue())); };
@@ -2378,12 +2387,12 @@ public:
         bipolarButton.setBounds(56, 88, 84, 24);
         attackLabel.setBounds(16, 118, 68, 13);
         releaseLabel.setBounds(82, 118, 68, 13);
-        peakLabel.setBounds(149, 88, 64, 13);
-        moveLabel.setBounds(149, 156, 64, 13);
+        peakLabel.setBounds(149, 93, 64, 13);
+        moveLabel.setBounds(149, 161, 64, 13);
         attackSlider.setBounds(24, 131, 52, 49);
         releaseSlider.setBounds(90, 131, 52, 49);
-        peakSlider.setBounds(159, 102, 44, 40);
-        moveSlider.setBounds(159, 170, 44, 40);
+        peakSlider.setBounds(153, 107, 56, 40);
+        moveSlider.setBounds(153, 175, 56, 40);
         nudgeLeft.setBounds(27, 204, 20, 20);
         nudgeRight.setBounds(53, 204, 20, 20);
         gateNudgeLeft.setBounds(93, 204, 20, 20);
@@ -2392,6 +2401,8 @@ public:
         targets.setBounds(774, 92, getWidth() - 792, 136);
     }
 
+    void visitMidiDepths(const std::function<void(juce::Component&, const juce::String&, juce::Rectangle<int>, bool)>& visit)
+    { if (targets.isShowing()) targets.visitMidiDepths(visit); }
 private:
     using SliderAttachment = juce::AudioProcessorValueTreeState::SliderAttachment;
     void setPolarityMode(int polarityMode)
@@ -2852,7 +2863,7 @@ public:
         : editor(owner)
     {
         setName("MIDI Learn Overlay");
-        setMouseCursor(juce::MouseCursor::PointingHandCursor);
+        setMouseCursor(juce::MouseCursor::NormalCursor);
     }
 
     void setLearningEnabled(bool shouldEnable)
@@ -2865,8 +2876,22 @@ public:
         }
         setVisible(shouldEnable);
         setInterceptsMouseClicks(shouldEnable, shouldEnable);
+        setMouseCursor(juce::MouseCursor::NormalCursor);
         repaint();
     }
+
+    juce::MouseCursor getMouseCursor() override
+    {
+        const auto position = getMouseXYRelative().toFloat();
+        for (const auto& target : targets())
+            if (targetContains(target, position))
+                return juce::MouseCursor::PointingHandCursor;
+        return juce::MouseCursor::NormalCursor;
+    }
+
+    void mouseEnter(const juce::MouseEvent&) override { updateMouseCursor(); }
+    void mouseMove(const juce::MouseEvent&) override { updateMouseCursor(); }
+    void mouseDrag(const juce::MouseEvent&) override { updateMouseCursor(); }
 
     void timerTick()
     {
@@ -2895,6 +2920,7 @@ public:
             armedControlName.clear();
         }
         repaint();
+        updateMouseCursor();
     }
 
     void paint(juce::Graphics& graphics) override
@@ -2943,7 +2969,12 @@ public:
         for (auto target = availableTargets.rbegin();
              target != availableTargets.rend(); ++target)
         {
-            if (! target->bounds.contains(event.position))
+            if (! targetContains(*target, event.position)
+                && !(editor.processor.getMidiCcForParameter(target->parameterId) >= 0
+                    && juce::Rectangle<float>(22.0f, 12.0f)
+                        .withCentre({ target->bounds.getCentreX(),
+                                      target->bounds.getBottom() - 3.0f })
+                        .contains(event.position)))
                 continue;
 
             if (event.mods.isPopupMenu())
@@ -2993,17 +3024,33 @@ private:
         bool round = false;
     };
 
+    static bool targetContains(const Target& target,
+                               juce::Point<float> position)
+    {
+        if (! target.bounds.contains(position))
+            return false;
+        if (! target.round)
+            return true;
+        const auto centre = target.bounds.getCentre();
+        const auto radius = target.bounds.getWidth() * 0.5f;
+        const auto dx = position.x - centre.x;
+        const auto dy = position.y - centre.y;
+        return dx * dx + dy * dy <= radius * radius;
+    }
+
     void addTarget(std::vector<Target>& result, juce::Component& component,
                    const juce::String& parameterId,
                    const juce::String& requestedName = {},
-                   bool round = false) const
+                   bool round = false,
+                   juce::Rectangle<int> explicitBounds = {}) const
     {
         if (parameterId.isEmpty() || ! component.isShowing()
             || ! component.isEnabled())
             return;
 
-        auto localArea = component.getLocalBounds();
-        if (round)
+        auto localArea = explicitBounds.isEmpty()
+            ? component.getLocalBounds() : explicitBounds;
+        if (round && explicitBounds.isEmpty())
         {
             if (auto* slider = dynamic_cast<juce::Slider*>(&component))
             {
@@ -3019,6 +3066,7 @@ private:
         }
 
         auto area = getLocalArea(&component, localArea).toFloat();
+        if (area.isEmpty()) return;
         if (! round)
         {
             if (parameterId == "link")
@@ -3105,6 +3153,15 @@ private:
         addTarget(result, editor.echoOffsetSlider, "echoOffset",
                   "Echo Offset");
         collectPropertyTargets(editor.content, result);
+        if (editor.sequencerOpen && editor.sequencerPanel != nullptr)
+            editor.sequencerPanel->visitMidiDepths(
+                [&](juce::Component& component, const juce::String& id,
+                    juce::Rectangle<int> local, bool circle)
+                {
+                    if (auto* parameter = editor.processor.parameters.getParameter(id))
+                        addTarget(result, component, id, parameter->getName(64),
+                                  circle, local);
+                });
         return result;
     }
 

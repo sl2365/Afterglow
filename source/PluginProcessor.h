@@ -679,10 +679,11 @@ private:
     static constexpr int userWaveformMidiTarget = -3;
     static constexpr int sequencerStepNudgeMidiTarget = -4;
     static constexpr int sequencerGateNudgeMidiTarget = -5;
-    std::array<std::atomic<int>, 128> midiCcParameterIndices {};
-    std::array<std::atomic<int>, 128> pendingMidiCcValues {};
-    std::array<std::atomic<int>, 128> pendingMidiNudgeValues {};
-    std::array<std::atomic<int>, 128> midiNudgeFirstValues {};
+    static constexpr int midiCCCount = 120; // CC 120–127 are channel-mode messages.
+    std::array<std::atomic<int>, midiCCCount> midiCcParameterIndices {};
+    std::array<std::atomic<int>, midiCCCount> pendingMidiCcValues {};
+    std::array<std::atomic<int>, midiCCCount> pendingMidiNudgeValues {};
+    std::array<std::atomic<int>, midiCCCount> midiNudgeFirstValues {};
     static_assert(std::atomic<int>::is_always_lock_free,
                   "MIDI capture must remain lock-free");
     // Host state and GUI edits share a consistent snapshot; audio capture
@@ -693,7 +694,7 @@ private:
     static_assert(std::atomic<unsigned int>::is_always_lock_free,
                   "MIDI capture generation must remain lock-free");
     // Message-thread baselines for absolute STEPS/GATE MIDI nudge controls.
-    std::array<int, 128> midiNudgeLastValues {};
+    std::array<int, midiCCCount> midiNudgeLastValues {};
     std::atomic<int> midiLearnTargetParameterIndex { -1 };
     std::atomic<uint32_t> midiMappingRevision { 0 };
     std::atomic<uint32_t> lastMidiCcToken { 0 };

@@ -1,5 +1,16 @@
 # Afterglow — Changelog
 
+## 1.96.1 — Template Sequencer and Target MIDI Learn — 12 December 2026
+
+- Ported Template v0.1.57’s exact non-destructive DEPTH transformation, DEPTH/OFFSET control bounds, readout widths and one-decimal nonzero formatting, and polarity-aware step wheel handler. Existing positive DEPTH values intentionally use the new expansion curve; zero and negative DEPTH arithmetic is unchanged.
+- Added MIDI Learn outlines for the visible assigned TARGETS depth knobs using the Template’s slot-based row visitor and exact painted knob bounds. Existing per-instance CC handling and parameter IDs are unchanged. MIDI Learn cursor follows actual target outlines and CC badges remain clickable.
+- Delay DSP, parameter layout, saved-state schema and remaining GUI geometry unchanged. Windows VST3 build and host validation remain required.
+
+## 1.96.0 — MIDI Learn Hover Cursor — 11 December 2026
+
+- Keep the standard arrow over non-target areas while MIDI Learn is open. Show the pointing hand only inside the selectable blue target circle or box, including during hover and drag. Match the attached Template v0.1.51's exclusion of MIDI channel-mode CCs 120–127; ordinary learned CCs, saved mappings, outlines and audio behaviour remain unchanged.
+- Advance the build and plug-in version to 1.96.0. Windows build and host cursor checks remain unverified.
+
 ## 1.95.15 — Bypass Hit Area and Per-Instance MIDI Learn — 11 December 2026
 
 - Limited bypass clicking to the visible 24 px power circle, keeping its 34 x 34 px glow and placement unchanged, as in Template v0.1.51.

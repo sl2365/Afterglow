@@ -565,7 +565,7 @@ bool AfterglowAudioProcessor::assignMidiCcToParameter(
     const juce::String& parameterId, int cc, int value) noexcept
 {
     const int parameterIndex = midiTargetIndexForId(parameterId);
-    if (parameterIndex == unmappedMidiTarget || cc < 0 || cc >= 128)
+    if (parameterIndex == unmappedMidiTarget || cc < 0 || cc >= midiCCCount)
         return false;
 
     {
@@ -687,6 +687,8 @@ void AfterglowAudioProcessor::processMidiControllers(
             continue;
 
         const int cc = juce::jlimit(0, 127, message.getControllerNumber());
+        if (cc >= midiCCCount)
+            continue;
         const int value = juce::jlimit(0, 127,
                                       message.getControllerValue());
         const uint32_t previousToken = lastMidiCcToken.load(
@@ -1494,9 +1496,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout AfterglowAudioProcessor::cre
         .withStringFromValueFunction([](float value, int)
         {
             const auto percent = value * 100.0f;
-            if (std::abs(percent) < 0.05f || std::abs(percent) >= 99.95f)
-                return juce::String(juce::roundToInt(percent)) + "%";
-            return juce::String(percent, 1) + "%";
+            return std::abs(percent) < 0.05f
+                ? juce::String("0%")
+                : juce::String(percent, 1) + "%";
         })
         .withValueFromStringFunction([](const juce::String& text)
         {
