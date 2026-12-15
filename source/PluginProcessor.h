@@ -8,7 +8,7 @@
 #include <optional>
 
 class AfterglowAudioProcessor final : public juce::AudioProcessor,
-                                      private juce::AsyncUpdater
+                                      private juce::AsyncUpdater, private juce::Timer
 {
 public:
     AfterglowAudioProcessor();
@@ -49,10 +49,20 @@ public:
     juce::File getCurrentPresetFile() const;
     std::optional<float> getSavedParameterValue(
         const juce::String& parameterId) const;
-    int getActiveSequencerStep() const noexcept
+    struct SequencerDisplaySteps { int sequence; int gate; };
+    SequencerDisplaySteps getSequencerDisplaySteps(int bank) const noexcept
     {
-        return activeSequencerStep.load(std::memory_order_relaxed);
+        const auto snapshot = sequencerDisplaySteps.load(std::memory_order_relaxed);
+        return { static_cast<int>((snapshot >> (6 * bank)) & 63u) - 1,
+                 static_cast<int>((snapshot >> 18) & 63u) - 1 };
     }
+    int assignedSequencerBank(int targetChoice) const noexcept;
+    dca::targetOwnership::DropPlan planSequencerTargetDrop(int targetChoice, int bank) const noexcept;
+    bool commitSequencerTargetDrop(int targetChoice, int bank, dca::targetOwnership::Location expectedOwner);
+    void randomiseSequencerTargets(int bank);
+    void removeSequencerTarget(int bank, int slot);
+    juce::Colour sequencerColour(int bank) const noexcept
+    { return afterglowTheme::colour(componentColours, afterglowTheme::sequencerRole(bank)); }
     std::optional<float> getSequencerAnimatedNormalised(
         const juce::String& parameterId) const noexcept;
     int getEditorZoomPercent() const noexcept
@@ -78,36 +88,21 @@ public:
     {
         return themeSettings;
     }
-    bool isSequencerColourLocked() const;
-    bool toggleSequencerColourLock();
-    void refreshUserSequences();
-    const juce::Array<juce::File>& getUserSequenceFiles() const noexcept
+    bool isMidiLearnTarget(const juce::String& id) const;
+    void nudgeSequencerPattern(bool gates, int displacement, int bank = 0);
+    static juce::Array<juce::File> listUserSequences();
+    int getSelectedWaveform(int bank = 0) const { const juce::ScopedLock lock(midiStateLock); return selectedWaveforms[static_cast<size_t>(bank)]; }
+    juce::File getSelectedUserSequence(int bank = 0) const { const juce::ScopedLock lock(midiStateLock); return selectedUserSequences[static_cast<size_t>(bank)]; }
+    void selectWaveform(int index, bool force = false, int bank = 0);
+    bool selectUserSequence(const juce::File&, bool force = false, int bank = 0);
+    void armMidiLearn(const juce::String& id);
+    void cancelMidiLearn();
+    void clearMidiLearn(const juce::String& id);
+    int getMidiLearnCC(const juce::String& id) const;
+    juce::String getArmedMidiLearn() const
     {
-        return userSequenceFiles;
-    }
-    uint32_t getSequenceSelectionRevision() noexcept;
-    int getSelectedWaveform() const noexcept { return selectedWaveform; }
-    juce::String getSelectedUserSequence() const
-    {
-        return selectedUserSequence;
-    }
-    void selectWaveform(int index);
-    bool selectUserSequence(int index);
-    void nudgeSequencerPattern(bool gates, int displacement);
-    bool beginMidiLearn(const juce::String& parameterId) noexcept;
-    void cancelMidiLearn() noexcept;
-    bool isMidiLearnPending(const juce::String& parameterId) const noexcept;
-    bool assignMidiCcToParameter(const juce::String& parameterId,
-                                 int cc, int value) noexcept;
-    int getMidiCcForParameter(const juce::String& parameterId) const noexcept;
-    void clearMidiMapping(const juce::String& parameterId) noexcept;
-    uint32_t getMidiMappingRevision() const noexcept
-    {
-        return midiMappingRevision.load(std::memory_order_relaxed);
-    }
-    uint32_t getLastMidiCcToken() const noexcept
-    {
-        return lastMidiCcToken.load(std::memory_order_acquire);
+        const juce::ScopedLock lock(midiStateLock);
+        return midiArmedId;
     }
 
 private:
@@ -115,7 +110,7 @@ private:
         = afterglowTheme::factoryPalette();
     juce::File associatedThemeFile;
     juce::File themeSettings;
-    static constexpr int stateSchemaVersion = 43;
+    static constexpr int stateSchemaVersion = 45;
     static constexpr int delayChannelCount = 2;
     static constexpr int delayModeCount = 21;
     static constexpr int distortionTypeCount = 17;
@@ -236,6 +231,8 @@ private:
         std::atomic<float>* sequencerMove = nullptr;
         std::atomic<float>* sequencerGateShortLength = nullptr;
         std::atomic<float>* sequencerGateLongLength = nullptr;
+        std::atomic<float>* sequencerGateAttack = nullptr;
+        std::atomic<float>* sequencerGateRelease = nullptr;
         std::atomic<float>* sequencerGateMode = nullptr;
         std::array<std::atomic<float>*, afterglow::sequencer::stepCount>
             sequencerSteps {};
@@ -247,7 +244,14 @@ private:
             sequencerTargetEnabled {};
         std::array<std::atomic<float>*, afterglow::sequencer::targetSlotCount>
             sequencerTargetDepth {};
+        std::array<std::atomic<float>*, afterglow::sequencer::targetSlotCount> sequencerTargetPhase {};
     } raw;
+    std::array<ParameterPointers, afterglow::sequencer::bankCount - 1> extraBanks {};
+    std::atomic<float>* masterSequencerEnabled = nullptr;
+    const ParameterPointers& bankPointers(int bank) const noexcept
+    { return bank == 0 ? raw : extraBanks[static_cast<size_t>(bank - 1)]; }
+
+
 
     void bindParameterPointers();
     void setSavedParameterState(const juce::ValueTree&);
@@ -294,15 +298,8 @@ private:
     static float nextNoiseSample(uint32_t& state) noexcept;
     static float processAllpass(float sample, float coefficient,
                                 AllpassState& state) noexcept;
-    int findParameterIndex(const juce::String& parameterId) const noexcept;
-    int midiTargetIndexForId(const juce::String& targetId) const noexcept;
-    juce::String midiTargetIdForIndex(int targetIndex) const;
-    void applyMidiLearnValue(int targetIndex, int value);
-    void processMidiControllers(const juce::MidiBuffer&) noexcept;
     void handleAsyncUpdate() override;
     void loadDefaultInterfacePreferences();
-    void applyDefaultSequencerColour();
-
     static float load(const std::atomic<float>*) noexcept;
     static float onePoleCoefficient(float cutoffHz, double sampleRate) noexcept;
     static float envelopeCoefficient(float timeMs, double sampleRate) noexcept;
@@ -331,14 +328,15 @@ private:
     static float applyFeedbackSaturation(float sample, float headroom) noexcept;
     static void applyOutputSafety(float& left, float& right) noexcept;
     static float sanitiseSample(float sample, float limit) noexcept;
-    static bool migrateStateToCurrentSchema(juce::ValueTree&);
+    bool migrateStateToCurrentSchema(juce::ValueTree&);
+    void restoreSequenceSelection(const juce::ValueTree&);
+    afterglow::sequencer::TargetLayout sequencerTargetLayout() const noexcept;
+    static bool validateSequencerTargetState(const juce::ValueTree&);
+    void setSequencerTargetValue(const juce::String& id, float value);
     bool isSequencerTargetAssigned(int targetChoice) const noexcept;
-    float sequencerTargetDepth(int targetChoice) const noexcept;
-    float sequencerModulatedValue(int targetChoice, float baseValue,
-                                  float canonicalSequenceValue,
-                                  bool bipolar, bool unipolarNegative,
-                                  juce::RangedAudioParameter* valueParameter
-                                      = nullptr) const noexcept;
+    float applySequencerFrames(int targetChoice, float baseValue,
+        const std::array<afterglow::sequencer::ModulationFrame, afterglow::sequencer::bankCount>& frames,
+        juce::RangedAudioParameter* valueParameter = nullptr) const noexcept;
 
     juce::AudioBuffer<float> delayBuffer;
     std::array<juce::AudioBuffer<float>, diffusionStageCount>
@@ -349,20 +347,19 @@ private:
     bool previousFreezeRequest = false;
     int writePosition = 0;
     std::array<int, diffusionStageCount> diffusionWritePosition {};
-    std::atomic<int> activeSequencerStep { -1 };
     std::atomic<uint32_t> lastProcessBlockMs { 0 };
     std::atomic<bool> lastCallbackWasBypassed { false };
-    double sequencerFreePhase = 0.0;
-    bool sequencerOnceRunning = false;
-    int sequencerHeldNotes = 0;
-    bool sequencerPhraseTriggered = false;
-    float previousSequencerCanonical = 1.0f;
-    float sequencerGateGain = 1.0f;
+    struct BankClock { double freePhase = 0.0; int heldNotes = 0; bool onceRunning = false; };
+    std::array<BankClock, afterglow::sequencer::bankCount> bankClocks {};
+    // Four six-bit fields (three banks and Gate); zero denotes no active step.
+    std::atomic<std::uint32_t> sequencerDisplaySteps { 0 };
+    std::array<afterglow::sequencer::ModulationFrame, afterglow::sequencer::bankCount> previousFrames {};
+    afterglow::sequencer::GateRouteEnvelopes sequencerGateEnvelopes;
     std::array<juce::RangedAudioParameter*, afterglow::sequencer::targets.size()>
         sequencerTargetParameters {};
-    mutable std::array<std::atomic<float>,
-                       afterglow::sequencer::targets.size()>
+    mutable std::array<std::atomic<float>, afterglow::sequencer::targets.size()>
         sequencerAnimatedNormalised {};
+
     std::array<juce::RangedAudioParameter*, 2 + multiTapCount>
         sequencerTimeDivisionParameters {};
     int currentMode = 0;
@@ -674,44 +671,38 @@ private:
     mutable juce::CriticalSection savedParameterStateLock;
     juce::ValueTree savedParameterState;
     std::atomic<bool> pendingProcessingReset { false };
-    static constexpr int unmappedMidiTarget = -1;
-    static constexpr int waveformMidiTarget = -2;
-    static constexpr int userWaveformMidiTarget = -3;
-    static constexpr int sequencerStepNudgeMidiTarget = -4;
-    static constexpr int sequencerGateNudgeMidiTarget = -5;
-    static constexpr int midiCCCount = 120; // CC 120–127 are channel-mode messages.
-    std::array<std::atomic<int>, midiCCCount> midiCcParameterIndices {};
-    std::array<std::atomic<int>, midiCCCount> pendingMidiCcValues {};
-    std::array<std::atomic<int>, midiCCCount> pendingMidiNudgeValues {};
-    std::array<std::atomic<int>, midiCCCount> midiNudgeFirstValues {};
-    static_assert(std::atomic<int>::is_always_lock_free,
-                  "MIDI capture must remain lock-free");
-    // Host state and GUI edits share a consistent snapshot; audio capture
-    // only reads atomic mappings and never takes this lock.
+    std::array<int, afterglow::sequencer::bankCount> selectedWaveforms { 4, 4, 4 };
+    std::array<juce::File, afterglow::sequencer::bankCount> selectedUserSequences;
+    static constexpr int midiCCCount = 120; // Channel-mode CCs 120–127 are reserved.
+    std::array<std::atomic<std::uint64_t>, midiCCCount> midiIncoming {};
+    // First captured position for a restored mapping, even if several CCs
+    // arrive before the first timer update. Published before midiIncoming.
+    static_assert(std::atomic<int>::is_always_lock_free, "MIDI capture must be lock-free");
+    std::array<std::atomic<int>, midiCCCount> midiFirstValue {};
+    std::array<std::uint64_t, midiCCCount> midiConsumed {};
+    // Mapping state is per processor instance, never shared on disk. Host state
+    // callbacks can run outside the message thread; capture never takes this lock.
     mutable juce::CriticalSection midiStateLock;
+    std::array<juce::String, midiCCCount> midiMapping {};
+    // The audio producer acknowledges a restore before publishing fresh CCs.
+    // Old pending events must not reach newly restored assignments.
     std::atomic<unsigned int> midiCaptureGeneration { 0 };
     std::atomic<unsigned int> midiCaptureAcknowledged { 0 };
-    static_assert(std::atomic<unsigned int>::is_always_lock_free,
-                  "MIDI capture generation must remain lock-free");
-    // Message-thread baselines for absolute STEPS/GATE MIDI nudge controls.
-    std::array<int, midiCCCount> midiNudgeLastValues {};
-    std::atomic<int> midiLearnTargetParameterIndex { -1 };
-    std::atomic<uint32_t> midiMappingRevision { 0 };
-    std::atomic<uint32_t> lastMidiCcToken { 0 };
-    std::atomic<int> editorZoomPercent { 100 };
-    std::array<std::atomic<float>, 3> defaultSequencerColour {};
-    std::atomic<bool> hasDefaultSequencerColour { false };
-    mutable std::atomic<bool> colourLockSuppressed { false };
-    juce::Array<juce::File> userSequenceFiles;
-    int selectedWaveform = -1;
-    juce::String selectedUserSequence;
-    juce::uint32 userSequenceRefreshTime = 0;
-    uint32_t sequenceSelectionRevision = 0;
-    std::atomic<bool> resetSequenceSelection { false };
-
+    static_assert(std::atomic<unsigned int>::is_always_lock_free, "MIDI capture must be lock-free");
+    std::atomic<std::uint64_t> midiLatest { 0 };
+    std::atomic<bool> midiCaptureEnabled { false };
+    std::uint64_t midiSerial = 0; // Audio thread only.
+    std::uint64_t midiArmAfter = 0;
+    std::uint64_t midiLastDrained = 0;
+    juce::String midiArmedId;
+    void captureMidiCC(const juce::MidiBuffer&) noexcept;
+    void timerCallback() override;
+    void updateMidiCapture();
+    void dispatchMidiValue(const juce::String& id, int value);
     void writeMidiMappingsToState(juce::ValueTree&) const;
     void restoreMidiMappingsFromState(juce::ValueTree&);
     void notifyMidiMappingChanged();
+    std::atomic<int> editorZoomPercent { 100 };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(AfterglowAudioProcessor)
 };

@@ -1,13 +1,29 @@
 #pragma once
 
 #include <JuceHeader.h>
+#include "SequencerTargetOwnership.h"
 #include <array>
 #include <algorithm>
 #include <cmath>
 
 namespace afterglow::sequencer
 {
+constexpr int bankCount = 3;
 constexpr int stepCount = 32;
+// Gate parameters are deliberately shared; all other sequence IDs are bank-local.
+inline juce::String bankId(const juce::String& id, int bank)
+{
+    return bank == 0 || id.startsWith("sequencerGate") ? id : id + "_b" + juce::String(bank + 1);
+}
+inline int bankForId(const juce::String& id)
+{
+    return id.endsWith("_b2") ? 1 : id.endsWith("_b3") ? 2 : 0;
+}
+inline juce::String baseId(const juce::String& id)
+{
+    return bankForId(id) == 0 ? id : id.dropLastCharacters(3);
+}
+
 constexpr int targetSlotCount = 16;
 constexpr int rateChoiceCount = 14;
 
@@ -53,7 +69,7 @@ struct TargetInfo
     const char* displayName;
 };
 
-inline constexpr std::array<TargetInfo, 55> targets
+inline constexpr std::array<TargetInfo, 69> targets
 {{
     { "timeL", "Left Time" },
     { "timeR", "Right Time" },
@@ -109,7 +125,21 @@ inline constexpr std::array<TargetInfo, 55> targets
     { "twinTapeGain1", "Tape I Gain" },
     { "twinTapeGain2", "Tape II Gain" },
     { "sequencerGateShortLength", "Gate Short" },
-    { "sequencerGateLongLength", "Gate Long" }
+    { "sequencerGateLongLength", "Gate Long" },
+    { "sequencerAttack_b2", "S2 Att" },
+    { "sequencerRelease_b2", "S2 Rel" },
+    { "sequencerPeak_b2", "S2 Depth" },
+    { "sequencerMove_b2", "S2 Offset" },
+    { "sequencerStart_b2", "S2 Start" },
+    { "sequencerEnd_b2", "S2 End" },
+    { "sequencerAttack_b3", "S3 Att" },
+    { "sequencerRelease_b3", "S3 Rel" },
+    { "sequencerPeak_b3", "S3 Depth" },
+    { "sequencerMove_b3", "S3 Offset" },
+    { "sequencerStart_b3", "S3 Start" },
+    { "sequencerEnd_b3", "S3 End" },
+    { "sequencerGateAttack", "Gate Att" },
+    { "sequencerGateRelease", "Gate Rel" }
 }};
 
 inline constexpr int sequencerAttackTargetChoice = 40;
@@ -129,6 +159,14 @@ inline constexpr int twinTapeGain2TargetChoice = 53;
 inline constexpr int sequencerGateShortTargetChoice = 54;
 inline constexpr int sequencerGateLongTargetChoice = 55;
 
+inline constexpr int sequencerGateAttackTargetChoice = 68;
+inline constexpr int sequencerGateReleaseTargetChoice = 69;
+
+inline constexpr int bankControlChoice(int baseChoice, int bank) noexcept
+{
+    return bank == 0 ? baseChoice : 56 + (bank - 1) * 6 + baseChoice - sequencerAttackTargetChoice;
+}
+
 inline int targetChoiceForParameter(const juce::String& parameterId)
 {
     for (size_t index = 0; index < targets.size(); ++index)
@@ -144,9 +182,9 @@ inline juce::String targetName(int choice)
     return targets[static_cast<size_t>(choice - 1)].displayName;
 }
 
-inline juce::String stepParameterId(int step)
+inline juce::String stepParameterId(int step, int bank = 0)
 {
-    return "seqStep" + juce::String(step + 1);
+    return bankId("seqStep" + juce::String(step + 1), bank);
 }
 
 inline juce::String gateStepParameterId(int step)
@@ -161,6 +199,84 @@ inline GateStepMode gateStepModeFromChoice(float choice) noexcept
         static_cast<int>(GateStepMode::rest),
         static_cast<int>(std::lround(choice))));
 }
+
+// Two cascaded one-poles give an S-shaped step response, with a soft start
+// and tail. Keep both states across interrupted pulses and routing changes.
+inline double gateSmoothingCoefficient(float milliseconds, double sampleRate) noexcept
+{
+    const double seconds = 0.001 * std::clamp(static_cast<double>(milliseconds), 1.0, 100.0);
+    return -std::expm1(-1.0 / (seconds * std::max(1.0, sampleRate)));
+}
+
+class GateEnvelope
+{
+public:
+    void reset() noexcept { stage = gain = 1.0; }
+    bool open() const noexcept { return stage == 1.0 && gain == 1.0; }
+
+    float advance(float target, double attack, double release) noexcept
+    {
+        const double end = static_cast<double>(target);
+        if (stage == end && gain == end)
+            return target;
+        stage += (end - stage) * (end > stage ? attack : release);
+        // Choose the second stage's time by its own direction: when the
+        // target reverses, it can finish its current motion before turning.
+        gain += (stage - gain) * (stage > gain ? attack : release);
+        // Snap only below -140 dB of remaining gain error, avoiding tails
+        // that never reach exact unity/silence and allowing idle paths to sleep.
+        if (std::abs(end - stage) < 1.0e-7 && std::abs(end - gain) < 1.0e-7)
+            stage = gain = end;
+        return static_cast<float>(gain);
+    }
+private:
+    double stage = 1.0, gain = 1.0;
+};
+
+// Preserve Afterglow's released choice values; Output is appended.
+enum class GateRoutingMode { input = 0, effect = 1, feedback = 2, off = 3, output = 4 };
+inline constexpr int gateModeCount = 5;
+inline constexpr bool gateModeEnabled(int mode) noexcept
+{
+    return mode >= 0 && mode < gateModeCount && mode != static_cast<int>(GateRoutingMode::off);
+}
+
+// The first three physical gain points retain Template's ordering; append
+// Feedback as an independent fourth envelope. OFF selects no envelope.
+inline constexpr int gateEnvelopeRoute(int mode) noexcept
+{
+    switch (static_cast<GateRoutingMode>(mode))
+    {
+        case GateRoutingMode::input: return 0;
+        case GateRoutingMode::effect: return 1;
+        case GateRoutingMode::output: return 2;
+        case GateRoutingMode::feedback: return 3;
+        case GateRoutingMode::off: default: return -1;
+    }
+}
+
+// Independent envelopes at the four insertion points. A mode change
+// releases the outgoing route to unity instead of abruptly disconnecting it.
+class GateRouteEnvelopes
+{
+public:
+    void reset() noexcept { for (auto& envelope : routes) envelope.reset(); }
+    bool open() const noexcept { return routes[0].open() && routes[1].open() && routes[2].open() && routes[3].open(); }
+    std::array<float, 4> advance(int mode, float target, double attack, double release) noexcept
+    {
+        std::array<float, 4> gains { 1.0f, 1.0f, 1.0f, 1.0f };
+        const int selectedRoute = gateEnvelopeRoute(mode);
+        for (size_t route = 0; route < routes.size(); ++route)
+        {
+            const bool selected = selectedRoute == static_cast<int>(route);
+            if (selected || !routes[route].open())
+                gains[route] = routes[route].advance(selected ? target : 1.0f, attack, release);
+        }
+        return gains;
+    }
+private:
+    std::array<GateEnvelope, 4> routes {};
+};
 
 inline float gateStepTarget(GateStepMode mode, float position,
                             float shortLength, float longLength) noexcept
@@ -183,25 +299,54 @@ inline float gateStepTarget(GateStepMode mode, float position,
     }
 }
 
-inline juce::String targetParameterId(int slot)
+inline juce::String targetParameterId(int slot, int bank = 0)
 {
-    return "seqTarget" + juce::String(slot + 1);
+    return bankId("seqTarget" + juce::String(slot + 1), bank);
 }
 
-inline juce::String targetEnabledParameterId(int slot)
+using TargetLayout = dca::targetOwnership::Layout<bankCount, targetSlotCount, targets.size()>;
+
+inline bool isTargetAssignmentId(const juce::String& id)
 {
-    return "seqTargetEnabled" + juce::String(slot + 1);
+    const auto base = baseId(id);
+    if (!base.startsWith("seqTarget")) return false;
+    const auto number = base.substring(9);
+    return number.isNotEmpty() && number.containsOnly("0123456789");
 }
 
-inline juce::String targetDepthParameterId(int slot)
+inline juce::String targetEnabledParameterId(int slot, int bank = 0)
 {
-    return targetParameterId(slot) + "_depth";
+    return bankId("seqTargetEnabled" + juce::String(slot + 1), bank);
+}
+
+inline juce::String targetDepthParameterId(int slot, int bank = 0)
+{
+    return bankId(targetParameterId(slot) + "_depth", bank);
+}
+
+inline juce::String targetPhaseParameterId(int slot, int bank = 0)
+{
+    return bankId(targetParameterId(slot) + "_phase", bank);
+}
+
+inline double phaseWithTargetOffset(double phase, int length, Direction direction,
+                                    float phaseFraction) noexcept
+{
+    // A full turn is identical to zero. ONCE never wraps or retriggers.
+    phaseFraction = juce::jlimit(0.0f, 1.0f, phaseFraction);
+    if (phaseFraction <= 0.0f || phaseFraction >= 1.0f)
+        return phase;
+    length = juce::jmax(1, length);
+    const int cycleLength = direction == Direction::bounce && length > 1
+                          ? 2 * (length - 1)
+                          : direction == Direction::random ? length * 8 : length;
+    return phase + static_cast<double>(phaseFraction) * cycleLength;
 }
 
 inline float applyTargetDepth(float canonicalSequenceValue, bool,
                               float depth) noexcept
 {
-    // Both Afterglow sequence displays share one canonical domain: 0.5 is
+    // Both sequence displays share one canonical domain: 0.5 is
     // neutral, Unipolar uses 0.5-1.0 and Bipolar uses 0.0-1.0. Moving towards
     // that neutral point makes 0% hold the saved destination and 100% retain
     // the established modulation exactly.
@@ -211,6 +356,32 @@ inline float applyTargetDepth(float canonicalSequenceValue, bool,
     return 0.5f + (canonicalSequenceValue - 0.5f) * depth;
 }
 
+// Only the owning bank/slot may publish modulation for a destination.
+struct ModulationSample
+{
+    float canonical = 0.5f, depth = 0.0f;
+    bool assigned = false, bipolar = false, negative = false;
+};
+using ModulationFrame = std::array<ModulationSample, targets.size() + 1>;
+inline float modulatedNormalised(float base, const ModulationSample& sample) noexcept
+{
+    const float canonical = applyTargetDepth(sample.canonical, sample.bipolar, sample.depth);
+    if (sample.bipolar)
+        return base + (2.0f * canonical - 1.0f) * juce::jmin(base, 1.0f - base);
+    const float amount = juce::jlimit(0.0f, 1.0f, 2.0f * canonical - 1.0f);
+    return sample.negative ? base - amount * base : base + amount * (1.0f - base);
+}
+inline float combineModulation(float base, const std::array<ModulationFrame, bankCount>& frames,
+                               int target) noexcept
+{
+    for (const auto& frame : frames)
+    {
+        const auto& sample = frame[static_cast<size_t>(target)];
+        if (sample.assigned)
+            return juce::jlimit(0.0f, 1.0f, modulatedNormalised(base, sample));
+    }
+    return juce::jlimit(0.0f, 1.0f, base);
+}
 inline double beatsForRate(int rateIndex) noexcept
 {
     constexpr std::array<double, rateChoiceCount> beats
@@ -268,6 +439,12 @@ struct Position
     int previous = 0;
     float fraction = 0.0f;
 };
+
+// One-shot playback has a half-open range. Never wrap the gate or modulation.
+inline bool oncePhaseActive(double phase, int length) noexcept
+{
+    return phase >= 0.0 && phase < static_cast<double>(length);
+}
 
 inline Position positionForPhase(double phase, int length,
                                  Direction direction) noexcept

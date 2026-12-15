@@ -4,7 +4,7 @@
 #include <cstdint>
 
 // The shared component-palette engine, with Afterglow-specific semantic roles.
-// Keep these independent of APVTS, host state, the THEME blend and sequencer HSL.
+// Keep these independent of APVTS, host state, the THEME blend and bank colours.
 namespace afterglowTheme
 {
 enum Role : std::size_t { background, panel, inset, border, text, value, track, knob,
@@ -13,7 +13,7 @@ enum Role : std::size_t { background, panel, inset, border, text, value, track, 
     comboBackground, browserBackground, gridBackground, gateBackground, gridLine,
     targetRow, targetKnob, learnOutline, learnArmed, learnBadge, learnBadgeBorder,
     information, effectAccent, surroundTop, surroundBottom, mainPanelBackground,
-    sequencerPanelBackground, effectTop, effectBottom, count };
+    sequencerPanelBackground, effectTop, effectBottom, sequencer1, sequencer2, sequencer3, count };
 struct RoleInfo { const char* key; const char* title; std::uint32_t factory; };
 inline const std::array<RoleInfo, count> roles {{
     {"background", "Window background", 0xff1b2026},
@@ -55,7 +55,10 @@ inline const std::array<RoleInfo, count> roles {{
     {"mainPanelBackground", "Main control panel backgrounds", 0xff171b20},
     {"sequencerPanelBackground", "Sequencer panel backgrounds", 0xff171b20},
     {"effectTop", "Right gradient top / colour bar", 0xff1479b8},
-    {"effectBottom", "Right gradient bottom", 0xff1479b8}
+    {"effectBottom", "Right gradient bottom", 0xff1479b8},
+    {"sequencer1", "Sequencer 1", 0xff65cbb9},
+    {"sequencer2", "Sequencer 2", 0xff8d9de0},
+    {"sequencer3", "Sequencer 3", 0xffdb82af}
 }};
 using Palette = std::array<std::uint32_t, count>;
 inline Palette factoryPalette() noexcept
@@ -89,6 +92,8 @@ inline juce::Colour mapColour(const Palette& p, juce::Colour factory)
         default: return factory;
     }
 }
+inline Role sequencerRole(int bank) noexcept
+{ return static_cast<Role>(static_cast<std::size_t>(sequencer1) + static_cast<std::size_t>(juce::jlimit(0, 2, bank))); }
 struct PaletteProvider
 {
     virtual ~PaletteProvider() = default;
@@ -124,6 +129,7 @@ inline bool readTheme(const juce::File& source,Palette& result)
     for(std::size_t i=0;i<count;++i)
     {
         const auto s=xml->getStringAttribute(roles[i].key);
+        if(i >= sequencer1 && !xml->hasAttribute(roles[i].key)) continue;
         if(s.length()!=8 || !s.containsOnly("0123456789abcdefABCDEF")) return false;
         next[i]=opaque(juce::Colour::fromString(s).getARGB());
     }

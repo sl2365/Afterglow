@@ -1,5 +1,6 @@
 #pragma once
 #include "PluginProcessor.h"
+#include "SortedChoiceAttachment.h"
 #include "CompactRadioStyle.h"
 #include "ComponentThemeEditor.h"
 #include <cmath>
@@ -140,30 +141,126 @@ private:
         bool centreDetentEnabled = false;
     };
 
+    class SequencerSlider final : public juce::Slider
+    {
+    public:
+        std::function<bool()> onSavedStateReset;
+        std::function<void()> onInitReset;
+        void setCentreDetent(double value, double radius)
+        {
+            centreDetent = value;
+            detentRadius = juce::jmax(0.0, radius);
+            centreDetentEnabled = true;
+            getProperties().set("hasCentreDetent", true);
+            getProperties().set("centreDetentValue", value);
+        }
+        double snapValue(double attemptedValue, DragMode dragMode) override
+        {
+            if (centreDetentEnabled && dragMode != notDragging
+                && std::abs(attemptedValue - centreDetent) <= detentRadius)
+                return centreDetent;
+            return attemptedValue;
+        }
+        void mouseDown(const juce::MouseEvent& event) override
+        {
+            middleResetGesture = event.mods.isMiddleButtonDown();
+            if (middleResetGesture)
+            {
+                if (isEnabled() && onInitReset != nullptr)
+                    onInitReset();
+                return;
+            }
+            // Latch precision for the gesture: changing the native drag
+            // sensitivity halfway through an absolute drag would jump the value.
+            if (normalDragSensitivity > 0)
+                setMouseDragSensitivity(normalDragSensitivity);
+            normalDragSensitivity = 0;
+            if (event.mods.isLeftButtonDown() && event.mods.isShiftDown())
+            {
+                normalDragSensitivity = getMouseDragSensitivity();
+                setMouseDragSensitivity(normalDragSensitivity * 5);
+            }
+            juce::Slider::mouseDown(event);
+        }
+        void mouseDrag(const juce::MouseEvent& event) override
+        {
+            if (! middleResetGesture)
+                juce::Slider::mouseDrag(event);
+        }
+        void mouseUp(const juce::MouseEvent& event) override
+        {
+            if (middleResetGesture)
+            {
+                middleResetGesture = false;
+                return;
+            }
+            juce::Slider::mouseUp(event);
+            if (normalDragSensitivity > 0)
+            {
+                setMouseDragSensitivity(normalDragSensitivity);
+                normalDragSensitivity = 0;
+            }
+        }
+        void mouseWheelMove(const juce::MouseEvent& event,
+                            const juce::MouseWheelDetails& wheel) override
+        {
+            // Keep JUCE's native parameter gestures, range mapping and minimum
+            // discrete increment; scale only the wheel movement.
+            auto adjusted = wheel;
+            if (event.mods.isShiftDown())
+            {
+                adjusted.deltaX *= 0.2f;
+                adjusted.deltaY *= 0.2f;
+            }
+            juce::Slider::mouseWheelMove(event, adjusted);
+        }
+        void mouseDoubleClick(const juce::MouseEvent& event) override
+        {
+            if (!event.mods.isLeftButtonDown() || middleResetGesture || event.mods.isMiddleButtonDown() || event.mods.isRightButtonDown())
+                return;
+            if (onSavedStateReset != nullptr)
+            {
+                if (onSavedStateReset())
+                    return;
+                if (onInitReset != nullptr)
+                {
+                    onInitReset();
+                    return;
+                }
+            }
+            juce::Slider::mouseDoubleClick(event);
+        }
+    private:
+        double centreDetent = 0.0;
+        double detentRadius = 0.0;
+        bool centreDetentEnabled = false;
+        bool middleResetGesture = false;
+        int normalDragSensitivity = 0;
+    };
+
     class SteppedComboBox final : public juce::ComboBox
     {
     public:
-        void mouseWheelMove(const juce::MouseEvent&, const juce::MouseWheelDetails& wheel) override
+        void mouseWheelMove(const juce::MouseEvent&,
+                            const juce::MouseWheelDetails& wheel) override
         {
-            if (! isEnabled() || getNumItems() <= 0 || std::abs(wheel.deltaY) < 0.0001f)
+            if (! isEnabled() || getNumItems() <= 0
+                || std::abs(wheel.deltaY) < 0.0001f)
                 return;
-
             const int direction = wheel.deltaY > 0.0f ? -1 : 1;
             const auto now = juce::Time::getMillisecondCounter();
-            if (direction == lastWheelDirection && now - lastWheelTimeMs < 100u)
+            if (direction == lastWheelDirection
+                && now - lastWheelTimeMs < 100u)
                 return;
-
             lastWheelDirection = direction;
             lastWheelTimeMs = now;
-            const int selected = getSelectedItemIndex();
-            const int current = selected >= 0 ? selected
-                : (direction > 0 ? -1 : getNumItems());
-            const int next = juce::jlimit(
-                0, getNumItems() - 1, current + direction);
-            if (next != selected)
+            const int current = getSelectedItemIndex();
+            const int next = current < 0
+                ? (direction > 0 ? 0 : getNumItems() - 1)
+                : juce::jlimit(0, getNumItems() - 1, current + direction);
+            if (next != getSelectedItemIndex())
                 setSelectedItemIndex(next, juce::sendNotificationSync);
         }
-
     private:
         juce::uint32 lastWheelTimeMs = 0;
         int lastWheelDirection = 0;
@@ -245,10 +342,17 @@ private:
             return *componentPalette;
         }
         juce::Label* createSliderTextBox(juce::Slider&) override;
+        void drawLabel(juce::Graphics&, juce::Label&) override;
+        void drawComboBox(juce::Graphics&, int, int, bool, int, int, int, int, juce::ComboBox&) override;
+        void positionComboBoxText(juce::ComboBox&, juce::Label&) override;
+        void drawComboBoxTextWhenNothingSelected(juce::Graphics&, juce::ComboBox&, juce::Label&) override;
+
         juce::Font getPopupMenuFont() override;
         juce::Font getComboBoxFont(juce::ComboBox&) override;
         void drawRotarySlider(juce::Graphics&, int, int, int, int,
                               float, float, float, juce::Slider&) override;
+        void drawSequencerRotarySlider(juce::Graphics&, int, int, int, int, float, float, float, juce::Slider&);
+        void drawSequencerToggleButton(juce::Graphics&, juce::ToggleButton&, bool, bool);
         void drawLinearSlider(juce::Graphics&, int, int, int, int,
                               float, float, float,
                               juce::Slider::SliderStyle,
@@ -272,15 +376,16 @@ private:
         {
             popupBorderColour = colour;
         }
-        juce::Colour getPopupBorderColour() const noexcept
-        {
-            return popupBorderColour;
-        }
+        void setPopupBorderColourProvider(std::function<juce::Colour()> provider)
+        { popupBorderColourProvider = std::move(provider); }
+        juce::Colour getPopupBorderColour() const
+        { return popupBorderColourProvider ? popupBorderColourProvider() : popupBorderColour; }
     private:
         afterglowTheme::Palette initialPalette
             = afterglowTheme::factoryPalette();
         const afterglowTheme::Palette* componentPalette = &initialPalette;
         juce::Colour popupBorderColour { 0xff1479b8 };
+        std::function<juce::Colour()> popupBorderColourProvider;
         bool useCompactPopupFont = false;
         bool useZoomPopup = false;
     };
@@ -327,13 +432,13 @@ private:
     Dial* freezeTimeDial = nullptr;
     dca::compactRadio::LedLabelToggle freezeSyncButton;
     std::unique_ptr<juce::ParameterAttachment> freezeSyncAttachment;
-    dca::compactRadio::LedLabelToggle linkButton { "Link L/R" };
+    dca::compactRadio::LedLabelToggle linkButton;
     std::unique_ptr<juce::ParameterAttachment> linkAttachment;
     juce::ToggleButton syncLeftButton;
     juce::ToggleButton syncRightButton;
     std::unique_ptr<juce::ParameterAttachment> syncLeftAttachment;
     std::unique_ptr<juce::ParameterAttachment> syncRightAttachment;
-    dca::compactRadio::LedLabelToggle pingPongButton { "Ping-Pong" };
+    dca::compactRadio::LedLabelToggle pingPongButton;
     std::unique_ptr<juce::ParameterAttachment> pingPongAttachment;
     std::unique_ptr<juce::ParameterAttachment> delayStyleAttachment;
     juce::ToggleButton multiTapButton;
@@ -383,7 +488,8 @@ private:
     juce::ToggleButton sequencerPowerButton;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment>
         sequencerPowerAttachment;
-    std::unique_ptr<SequencerPanel> sequencerPanel;
+    std::array<std::unique_ptr<SequencerPanel>, afterglow::sequencer::bankCount> sequencerPanels;
+    SequencerPanel* sequencerPanel = nullptr;
     std::unique_ptr<MidiLearnOverlay> midiLearnOverlay;
     std::unique_ptr<FolderTreeItem> presetFolderRoot;
     std::unique_ptr<juce::FileChooser> presetFileChooser;

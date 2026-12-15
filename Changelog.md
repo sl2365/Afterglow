@@ -1,5 +1,36 @@
 # Afterglow — Changelog
 
+## 1.97.4 — Preset Waveform Defaults — 15 December 2026
+
+- Fix the legacy preset upgrade that overwrote bank 1's selection with -1. Missing waveform attributes default to Sine in all three banks, regardless of the supported schema; preserve explicit selections and persist the restored selection on subsequent saves. Remove the waveform-shape inference introduced in 1.97.3.
+- Pre-sequencer presets receive the actual factory Sine steps when missing, with no assigned modulation targets. Existing saved steps, Gate settings, DSP, parameter IDs, schema and all GUI rendering remain unchanged.
+- The separately updated preset collection contains explicit Sine selections and the actual factory Sine step data for all three banks; all other original stored settings, folders and names are retained.
+
+## 1.97.3 — Template 0.1.77 Waveform and USER Captions — 15 December 2026
+
+- Port Template v0.1.77’s exact disabled USER placeholder rendering; apply the same disabled text colour and geometry to the unassigned Waveform caption. Selected values retain the existing common disabled label renderer. Direction rendering, position, colour, behaviour and assignment remain unchanged.
+- Explicitly persist Sine as the factory waveform selection for all three banks. Recover the Sine caption in restored unassigned sequences whose saved steps match Sine; genuinely custom/user patterns show Custom instead of the WAVEFORM placeholder. No stored step values, DSP, Gate routes, parameter IDs or schema change.
+
+## 1.97.2 — Template 0.1.76 Gate OFF Control Dimming — 15 December 2026
+
+- Port the exact Template v0.1.76 visual-state changes for sequencer rotary and toggle painting. SHORT, LONG, GT ATT, GT REL and both Gate adjustment arrows now use the inactive sequencer palette when Gate is OFF, including suppression of active hover/press highlights. Existing opacity, captions, grid appearance and layout are unchanged.
+- Retain Gate editing and MIDI Learn in OFF; all five Gate modes, including Feedback, retain their existing behaviour. This is a rendering-only change; no DSP, timing, parameter IDs, saved-state format, or other controls change.
+
+## 1.97.1 — Build Fix and Feedback Gate Restoration — 15 December 2026
+
+- Fix the incompatible Link and Ping-Pong toggle initializers and the missing MIDI dispatch declaration reported by the Windows compiler.
+- Restore Afterglow-specific FEEDBACK Gate at the original delay-feedback return; use an independent Template v0.1.75 two-stage envelope, shared Gate timing, and continuous recovery to unity on OFF or route changes. Preserve FEEDBACK choice 2 and OFF choice 3, append OUTPUT choice 4, and display all five routes with the shared compact radio style. Schema 45 preserves released Feedback preset choices; schema 44 Output, if present, is migrated to choice 4.
+- Preserve all other Template sequencer controls and the original delay engines, Wet Freeze, effect identity, and artwork.
+
+## 1.97.0 — Template 0.1.75 Sequencers and Gate — 15 December 2026
+
+- Integrated the current Template v0.1.75 shared three-bank sequencer: three independent 32-step patterns, 16 targets per bank, individual bank and master power LEDs, independent timing, waveform selections, target Phase (0–360°), unique target ownership, confirmed Move/Keep, and simultaneous modulation. Existing bank 1 target choices retain their IDs; new choices append.
+- Ported the shared panel layout, disabled shading, bank colours, target rows, Sine defaults, Forward caption, fixed polarity LED and SQ ATT/SQ REL and GT ATT/GT REL labels. Gate is independently active, timed by SEQ 1, with its own marker; Gate steps use the SEQ 1 theme colour. Replaced HSL and colour lock with three component theme roles.
+- Gate Mode is INPUT/EFFECT/OUTPUT/OFF. INPUT gates the delay input, EFFECT gates the processed wet signal after Wet Freeze, and OUTPUT gates the complete dry/wet mix. The previous FEEDBACK mode (choice 2) is now OUTPUT; WET (choice 1) is now EFFECT. Independent two-stage Gate envelopes, attack/release 1–100 ms (default 2 ms), and smooth outgoing route recovery match Template 0.1.75.
+- Added the Template compact closed-dropdown renderer to all Afterglow combo boxes, including Mode and Dist Type. Sorted choices retain stable item IDs and normal popup typography.
+- Extended per-instance MIDI Learn with separate bank/master LEDs, bank-local controls and target Depth/Phase, shared Gate controls and absolute nudge handling. Retained prior action IDs for bank 1 and existing effect targets. Added state schema 44 with released Afterglow state migration; new presets/host state include all bank data and Gate envelope time controls, and reject duplicate target ownership.
+- Retained existing delay-engine algorithms, audio parameters, product identifiers, preset extensions, theme artwork and portable build workflow. Resources remain in the existing project folder. Source-level and isolated shared-logic tests do not replace Windows VST3 build, GUI, CPU and DAW audio validation.
+
 ## 1.96.1 — Template Sequencer and Target MIDI Learn — 12 December 2026
 
 - Ported Template v0.1.57’s exact non-destructive DEPTH transformation, DEPTH/OFFSET control bounds, readout widths and one-decimal nonzero formatting, and polarity-aware step wheel handler. Existing positive DEPTH values intentionally use the new expansion curve; zero and negative DEPTH arithmetic is unchanged.

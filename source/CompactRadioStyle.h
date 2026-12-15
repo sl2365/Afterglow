@@ -18,6 +18,11 @@ inline constexpr int rowHeight = 18;
 inline constexpr int rowPitch = 20;
 inline constexpr int headingInset = static_cast<int>(centreX - diameter * 0.5f);
 inline juce::Colour textColour() { return juce::Colour(0xff8d949e); }
+inline float radioFontSize(const juce::ToggleButton& button)
+{
+    return static_cast<bool>(button.getProperties().getWithDefault("sequencerBankSelector", false))
+        ? headingFontSize : optionFontSize;
+}
 
 // Smaller solid sequencer status LEDs share this size with their hit test.
 inline constexpr float smallSequencerDiameter = 8.0f;
@@ -32,18 +37,21 @@ inline float labelLedDiameter(const juce::ToggleButton& button)
 class LedLabelToggle final : public juce::ToggleButton
 {
 public:
-    explicit LedLabelToggle(const juce::String& text = {})
-        : juce::ToggleButton(text)
-    {
-        setMouseCursor(juce::MouseCursor::PointingHandCursor);
-    }
+    LedLabelToggle() { setMouseCursor(juce::MouseCursor::PointingHandCursor); }
 
     bool hitTest(int x, int y) override
     {
         if (!juce::ToggleButton::hitTest(x, y)) return false;
+        if (static_cast<bool>(getProperties().getWithDefault("sequencerBankPower", false)))
+        {
+            const auto delta = juce::Point<float>(static_cast<float>(x), static_cast<float>(y))
+                - getLocalBounds().toFloat().getCentre();
+            const auto radius = smallSequencerDiameter * 0.5f;
+            return delta.x * delta.x + delta.y * delta.y <= radius * radius;
+        }
         const bool compact = static_cast<bool>(getProperties().getWithDefault("compactRadioToggle", false));
         const bool sequencer = static_cast<bool>(getProperties().getWithDefault("sequencerLabelStyle", false));
-        const juce::Font font(compact ? juce::FontOptions(optionFontSize, juce::Font::bold)
+        const juce::Font font(compact ? juce::FontOptions(radioFontSize(*this), juce::Font::bold)
             : sequencer ? juce::FontOptions(10.5f, juce::Font::bold) : juce::FontOptions(11.0f));
         const float textWidth = juce::GlyphArrangement::getStringWidth(font, getButtonText());
         const float fixedCentre = compact ? centreX : static_cast<float>(getProperties().getWithDefault("fixedLedCentreX", -1.0f));
@@ -93,7 +101,7 @@ inline void draw(juce::Graphics& g, juce::ToggleButton& button,
     if (shouldDrawButtonAsDown)
         activeColour = activeColour.darker(0.15f);
 
-    const juce::Font toggleFont(juce::FontOptions(optionFontSize, juce::Font::bold));
+    const juce::Font toggleFont(juce::FontOptions(radioFontSize(button), juce::Font::bold));
     const juce::Point<float> centre(centreX, bounds.getCentreY());
     const auto ledBounds = juce::Rectangle<float>(diameter, diameter).withCentre(centre);
     if (active && enabled)
