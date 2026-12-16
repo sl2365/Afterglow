@@ -21,7 +21,7 @@
 
 **Afterglow** is a Windows x64 stereo VST3 delay by sl23 for the Dead Channel Audio plugin suite. It combines 21 delay modes, independent stereo timing, four-tap delay, 17 input distortion types, diffusion, modulation, ducking, wet Freeze and three independent 32-step modulation sequencers with a shared Gate.
 
-Credits: Many thanks to Artvera for the logo.
+Credits: Many thanks to Artvera for the logo and background graphics.
 
 ## Requirements
 
