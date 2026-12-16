@@ -428,6 +428,7 @@ AfterglowAudioProcessor::AfterglowAudioProcessor()
     afterglowTheme::readTheme(
         themeSettings.getChildFile("Theme.xml"), componentColours);
     getPresetsDirectory().createDirectory();
+    installInitPreset();
     getSequencesDirectory().createDirectory();
     loadDefaultInterfacePreferences();
     for (auto& event : midiIncoming) event.store(0, std::memory_order_relaxed);
@@ -845,6 +846,35 @@ juce::File AfterglowAudioProcessor::getPresetsDirectory()
 juce::File AfterglowAudioProcessor::getSequencesDirectory()
 {
     return getDataDirectory().getChildFile("Sequences");
+}
+
+void AfterglowAudioProcessor::installInitPreset()
+{
+    // Called only during construction, before any host state or preset load.
+    const auto folder = getPresetsDirectory().getChildFile("Default");
+    if (folder.createDirectory().failed()) return;
+    const auto file = folder.getChildFile("INIT.agpreset");
+    if (file.exists()) return; // Never overwrite a user-edited INIT.
+
+    auto state = parameters.copyState();
+    state.setProperty("schemaVersion", stateSchemaVersion, nullptr);
+    state.removeProperty("currentPresetPath", nullptr);
+    state.removeProperty("editorZoomPercent", nullptr);
+    if (! validateSequencerTargetState(state)) return;
+    if (const auto xml = state.createXml())
+    {
+        juce::TemporaryFile temp(file);
+        if (! temp.getFile().replaceWithText(xml->toString())) return;
+#if JUCE_WINDOWS
+        // MoveFileW is a no-replace operation, even if another instance
+        // creates INIT while this instance is writing its temporary file.
+        const auto fromPath = temp.getFile().getFullPathName();
+        const auto toPath = file.getFullPathName();
+        ::MoveFileW(fromPath.toWideCharPointer(), toPath.toWideCharPointer());
+#else
+        if (! file.exists()) temp.overwriteTargetFileWithTemporary();
+#endif
+    }
 }
 
 bool AfterglowAudioProcessor::migrateStateToCurrentSchema(

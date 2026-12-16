@@ -1,5 +1,22 @@
 # Afterglow — Changelog
 
+## 1.97.7 — Restore engine-specific mode colours — 16 December 2026
+
+- Restore all 21 original Delay Mode colours for the surround top, bar and target Depth/Phase dials. The engine hue is no longer an editable theme swatch; mode changes, including preset recall and automation, repaint the mode-dependent surfaces.
+- Replace fixed top/bottom RGB choices with a dedicated Mode gradient / colour bar entry: a live engine-colour preview, Bottom darkening (0–100%, default/reset 25%, 0% renders the original solid surround) and the existing Hide Bar. Save these two options with the theme; ignore obsolete fixed gradient colour keys and preserve other saved colours. Keep the separately configurable popup accent.
+- Preserve the artwork-to-gradient fade, THEME knob reset, automatic INIT, prior preset migration, sequencer layout, Gate modes, all existing parameters and DSP.
+
+## 1.97.6 — THEME reset compiler fix — 16 December 2026
+
+- Fix MSVC C2039 in the v1.97.5 THEME knob setup: use Afterglow's existing bool-returning `DetentedSlider::onDefaultStateReset` instead of Template's sequencer-style `onInitReset`. Middle-click and double-click continue to reset to 50%. No other behaviour, layout, preset, audio or theme changes.
+
+## 1.97.5 — Automatic INIT and Template 0.1.80 THEME / Hide Bar — 16 December 2026
+
+- Create Default/INIT.agpreset from the complete factory APVTS state during processor construction if absent, including current schema and Sine in all three banks. Never overwrite an existing INIT, change the active preset or include project MIDI mappings.
+- Port the exact Template v0.1.80 ThemeBackdrop and Theme Editor checkbox/rendering. Prefer embedded Resources/background.png with JPEG fallback; fade straight from artwork at 0% to the selected two-colour gradient at 100%, with default/reset 50%. Remove redundant Centre gradient roles. Preserved saved colour endpoints and the original mode-specific popup accent; new factory top retains Afterglow blue with a darker bottom.
+- Paint the 7 px bar fully opaque and outline-free at every THEME position unless Hide Bar is selected. Checkbox appears only in Right gradient top / colour bar; persist it in theme XML via Save/Save As/Set as Default. Reset all shows the bar. Existing themes load known colours, default missing roles and ignore obsolete roles. Target depth/phase dial colours and opacity are independent of bar visibility.
+- Retain existing resources, 926-preset update compatibility, audio DSP, Gate/Feedback, sequencer layout, Direction and parameter IDs. Windows build and host visual validation remain required.
+
 ## 1.97.4 — Preset Waveform Defaults — 15 December 2026
 
 - Fix the legacy preset upgrade that overwrote bank 1's selection with -1. Missing waveform attributes default to Sine in all three banks, regardless of the supported schema; preserve explicit selections and persist the restored selection on subsequent saves. Remove the waveform-shape inference introduced in 1.97.3.

@@ -300,6 +300,7 @@ private:
                                 AllpassState& state) noexcept;
     void handleAsyncUpdate() override;
     void loadDefaultInterfacePreferences();
+    void installInitPreset();
     static float load(const std::atomic<float>*) noexcept;
     static float onePoleCoefficient(float cutoffHz, double sampleRate) noexcept;
     static float envelopeCoefficient(float timeMs, double sampleRate) noexcept;

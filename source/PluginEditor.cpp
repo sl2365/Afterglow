@@ -1,5 +1,6 @@
 #include "PluginEditor.h"
 #include "MidiLearnIcon.h"
+#include "ThemeBackdrop.h"
 #include <BinaryData.h>
 #include <algorithm>
 #include <cmath>
@@ -193,7 +194,7 @@ juce::Colour modeColourForId(int modeId)
 struct InterfaceSettings
 {
     int scalePercent = 100;
-    double themePercent = 100.0;
+    double themePercent = 50.0;
     bool sequencerOpen = false;
     bool sequencerAnimate = false;
 };
@@ -4517,6 +4518,24 @@ AfterglowAudioProcessorEditor::AfterglowAudioProcessorEditor(AfterglowAudioProce
     }
     logoImage = juce::ImageFileFormat::loadFrom(
         BinaryData::logo_png, static_cast<size_t>(BinaryData::logo_pngSize));
+#if (defined(DCA_HAS_BACKGROUND_PNG) && DCA_HAS_BACKGROUND_PNG) || (defined(DCA_HAS_BACKGROUND_JPG) && DCA_HAS_BACKGROUND_JPG)
+    const auto decodeSoftwareArtwork = [](const void* data, size_t size)
+    {
+        const auto decoded = juce::ImageFileFormat::loadFrom(data, size);
+        if (!decoded.isValid()) return juce::Image();
+        juce::Image software(decoded.getFormat(), decoded.getWidth(), decoded.getHeight(), true, juce::SoftwareImageType());
+        juce::Graphics graphics(software);
+        graphics.drawImageAt(decoded, 0, 0);
+        return software;
+    };
+#if defined(DCA_HAS_BACKGROUND_PNG) && DCA_HAS_BACKGROUND_PNG
+    backgroundImage = decodeSoftwareArtwork(
+        BinaryData::background_png, static_cast<size_t>(BinaryData::background_pngSize));
+#elif defined(DCA_HAS_BACKGROUND_JPG) && DCA_HAS_BACKGROUND_JPG
+    backgroundImage = decodeSoftwareArtwork(
+        BinaryData::background_jpg, static_cast<size_t>(BinaryData::background_jpgSize));
+#endif
+#endif
     lookAndFeel.setThemePalette(processor.componentPalette());
     zoomLookAndFeel.setThemePalette(processor.componentPalette());
     lookAndFeel.setPopupBorderColourProvider([this] { return themeAccent(); });
@@ -4816,19 +4835,29 @@ AfterglowAudioProcessorEditor::AfterglowAudioProcessorEditor(AfterglowAudioProce
                 juce::dontSendNotification);
         };
     }
-    themeDial = addDial("", "THEME", "Turn clockwise for full mode colour or left for charcoal. The colour strip blends in at maximum.", false);
+    themeDial = addDial(
+        "", "THEME",
+        "Fade between background artwork and the selected colour gradient.",
+        false);
     themeDial->label.setJustificationType(juce::Justification::centred);
     themeDial->slider.setRange(0.0, 100.0, 0.1);
-    themeDial->slider.setValue(storedSettings.themePercent, juce::dontSendNotification);
-    themeDial->slider.setDoubleClickReturnValue(true, 100.0);
-    themeDial->slider.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
+    themeDial->slider.setValue(storedSettings.themePercent,
+                               juce::dontSendNotification);
+    themeDial->slider.setDoubleClickReturnValue(true, 50.0);
+    themeDial->slider.onDefaultStateReset = [this]
+    {
+        themeDial->slider.setValue(50.0, juce::sendNotificationSync);
+        return true;
+    };
+    themeDial->slider.setTextBoxStyle(
+        juce::Slider::NoTextBox, false, 0, 0);
     themeDial->slider.onValueChange = [this]
     {
-        information.setText("THEME\nTurn clockwise for full mode colour; at maximum the colour strip blends into the surround.",
+        information.setText(
+            "THEME | Fade between background artwork and the selected colour gradient.",
             juce::dontSendNotification);
         repaint();
-        if (sequencerPanel != nullptr)
-            sequencerPanel->repaint();
+        if (sequencerPanel != nullptr) sequencerPanel->repaint();
     };
 
     componentThemeEditor
@@ -4846,7 +4875,8 @@ AfterglowAudioProcessorEditor::AfterglowAudioProcessorEditor(AfterglowAudioProce
             {
                 componentThemeButton.setToggleState(
                     visible, juce::dontSendNotification);
-            });
+            },
+            [this] { return colourBarColour(); });
     componentThemeButton.setName("Theme Editor");
     componentThemeButton.setTooltip(
         "Customise and share the component colour palette");
@@ -5580,7 +5610,7 @@ AfterglowAudioProcessorEditor::AfterglowAudioProcessorEditor(AfterglowAudioProce
                              * scale));
     observedEditorWidth = getWidth();
     zoomTrackingReady = true;
-    observedThemeValue = themeDial != nullptr ? themeDial->slider.getValue() : 100.0;
+    observedThemeValue = themeDial != nullptr ? themeDial->slider.getValue() : 50.0;
     saveInterfaceSettings();
     startTimerHz(30);
 }
@@ -5613,6 +5643,7 @@ AfterglowAudioProcessorEditor::~AfterglowAudioProcessorEditor()
     for (auto& panel : sequencerPanels) panel.reset();
     presetFolderTree.setRootItem(nullptr);
     presetFolderRoot.reset();
+    backgroundImage = juce::Image();
     setLookAndFeel(nullptr);
 }
 
@@ -5897,37 +5928,18 @@ juce::Colour AfterglowAudioProcessorEditor::themeAccent() const
 
 juce::Colour AfterglowAudioProcessorEditor::colourBarColour() const
 {
-    return afterglowTheme::resolve(
-        processor.componentPalette(), afterglowTheme::effectTop,
-        modeColourForId(modeBox.getSelectedId()));
+    // Always use the original engine-specific colour, not a theme override.
+    // The bar, gradient top and target depth/phase dials share this source.
+    return modeColourForId(modeBox.getSelectedId());
 }
 
 void AfterglowAudioProcessorEditor::paintPanelSurround(
-    juce::Graphics& graphics, juce::Rectangle<float> area,
-    float globalY) const
+    juce::Graphics& g, juce::Rectangle<float> area, float globalY) const
 {
-    const float amount = themeDial != nullptr
-        ? juce::jlimit(0.0f, 1.0f,
-            static_cast<float>(themeDial->slider.getValue() * 0.01))
-        : 1.0f;
-    const auto& palette = processor.componentPalette();
-    const auto centreTop = afterglowTheme::colour(
-        palette, afterglowTheme::surroundTop);
-    const auto centreBottom = afterglowTheme::colour(
-        palette, afterglowTheme::surroundBottom);
-    const auto rightTop = colourBarColour();
-    const auto rightBottom = afterglowTheme::resolve(
-        palette, afterglowTheme::effectBottom,
-        modeColourForId(modeBox.getSelectedId()));
-
-    graphics.setGradientFill(juce::ColourGradient(
-        centreTop.interpolatedWith(rightTop, amount),
-        0.0f, 52.0f - globalY,
-        centreBottom.interpolatedWith(rightBottom, amount),
-        0.0f,
-        static_cast<float>(expandedDesignHeight - 8) - globalY,
-        false));
-    graphics.fillRoundedRectangle(area, 12.0f);
+    const float theme = themeDial != nullptr
+        ? static_cast<float>(themeDial->slider.getValue()) : 50.0f;
+    afterglowTheme::paintSurround(g,area,globalY,designWidth,expandedDesignHeight,
+                                  backgroundImage,theme,processor.componentPalette(),colourBarColour());
 }
 
 void AfterglowAudioProcessorEditor::setFreezeActiveFromUi(bool active)
@@ -7687,6 +7699,10 @@ void AfterglowAudioProcessorEditor::updateModeControlState()
                             juce::dontSendNotification);
 
     lookAndFeel.setPopupBorderColour(themeAccent());
+    if (sequencerPanel != nullptr)
+        sequencerPanel->repaint();
+    if (componentThemeEditor != nullptr)
+        componentThemeEditor->refreshModeColour();
     repaint();
 }
 
@@ -7743,8 +7759,7 @@ void AfterglowAudioProcessorEditor::paint(juce::Graphics& g)
 
     const juce::Rectangle<float> modeStrip(
         18.0f, 53.0f, static_cast<float>(designWidth - 36), 7.0f);
-    g.setColour(colourBarColour());
-    g.fillRoundedRectangle(modeStrip, 3.5f);
+    afterglowTheme::paintColourBar(g,modeStrip,processor.componentPalette(),colourBarColour());
 
     const auto drawTimingGroup = [this, &g](const juce::String& text, float y,
                                       float leftCentre, float rightCentre)
@@ -8072,7 +8087,7 @@ void AfterglowAudioProcessorEditor::timerCallback()
 
     const int currentWidth = getWidth();
     const double currentTheme = themeDial != nullptr
-                              ? themeDial->slider.getValue() : 100.0;
+                              ? themeDial->slider.getValue() : 50.0;
     if (currentWidth != observedEditorWidth
         || std::abs(currentTheme - observedThemeValue) > 0.0001)
     {
@@ -8101,7 +8116,7 @@ void AfterglowAudioProcessorEditor::saveInterfaceSettings(
         ? processor.getEditorZoomPercent()
         : loadInterfaceSettings().scalePercent;
     const double themePercent = themeDial != nullptr
-        ? juce::jlimit(0.0, 100.0, themeDial->slider.getValue()) : 100.0;
+        ? juce::jlimit(0.0, 100.0, themeDial->slider.getValue()) : 50.0;
     juce::String text;
     text << "; Afterglow interface settings\r\n"
          << "[GUI]\r\n"

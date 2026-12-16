@@ -60,6 +60,25 @@ public:
         setColour(juce::Slider::textBoxBackgroundColourId,colour(p,inset));
         setColour(juce::Slider::textBoxOutlineColourId,colour(p,border));
     }
+    void drawToggleButton(juce::Graphics& g,juce::ToggleButton& button,bool highlighted,bool down) override
+    {
+        const auto square=juce::Rectangle<float>(1.f,(static_cast<float>(button.getHeight())-12.f)*.5f,12.f,12.f);
+        g.setColour(colour(palette,button.getToggleState()?activeFill:inset));
+        g.fillRoundedRectangle(square,2.f);
+        g.setColour(colour(palette,highlighted||down?accent:headerBorder));
+        g.drawRoundedRectangle(square.reduced(.5f),1.5f,1.f);
+        if(button.getToggleState())
+        {
+            juce::Path tick;
+            tick.startNewSubPath(square.getX()+2.5f,square.getCentreY());
+            tick.lineTo(square.getX()+5.f,square.getBottom()-3.f);
+            tick.lineTo(square.getRight()-2.f,square.getY()+3.f);
+            g.setColour(colour(palette,active));
+            g.strokePath(tick,juce::PathStrokeType(1.5f));
+        }
+        textAt(g,button.getButtonText(),{19,0,button.getWidth()-19,button.getHeight()},
+               colour(palette,value),12.5f,true,juce::Justification::centredLeft);
+    }
     juce::Font getPopupMenuFont() override { return juce::LookAndFeel_V4::getPopupMenuFont(); }
     void drawPopupMenuBackground(juce::Graphics& g,int w,int h) override
     { g.fillAll(colour(palette,inset)); g.setColour(colour(palette,accent)); g.drawRect(0,0,w,h,1); }
@@ -120,9 +139,11 @@ public:
     ComponentThemeEditor(juce::Component& parent, Palette& colours, juce::File& associated,
                          juce::File settings, std::function<void()> changed,
                          std::function<void(const juce::String&)> status,
-                         std::function<void(bool)> visibility)
+                         std::function<void(bool)> visibility,
+                         std::function<juce::Colour()> modeColour)
         : anchor(parent), palette(colours), themeFile(associated), settingsDirectory(std::move(settings)),
           onChanged(std::move(changed)), onStatus(std::move(status)), onVisibility(std::move(visibility)),
+          getModeColour(std::move(modeColour)),
           picker(juce::ColourSelector::showColourAtTop | juce::ColourSelector::showSliders | juce::ColourSelector::showColourspace)
     {
         look.update(palette); setLookAndFeel(&look);
@@ -146,10 +167,32 @@ public:
         hexEditor.onReturnKey=[this] { finishHex(); };
         hexEditor.onEscapeKey=[this] { finishHex(); };
         hexEditor.onFocusLost=[this] { finishHex(); };
+        scaledControls.addChildComponent(hideBar);
+        hideBar.setClickingTogglesState(true);
+        hideBar.setMouseCursor(juce::MouseCursor::PointingHandCursor);
+        hideBar.onClick=[this] { palette.hideBar=hideBar.getToggleState(); changedPalette(); };
+        scaledControls.addChildComponent(bottomDarkening);
+        bottomDarkening.setName("Bottom darkening");
+        bottomDarkening.setSliderStyle(juce::Slider::LinearHorizontal);
+        bottomDarkening.setRange(0.0,100.0,1.0);
+        bottomDarkening.setTextBoxStyle(juce::Slider::TextBoxRight,false,62,25);
+        bottomDarkening.setTextValueSuffix("%");
+        bottomDarkening.setDoubleClickReturnValue(true,defaultModeDarkening);
+        bottomDarkening.onValueChange=[this]
+        {
+            palette.modeBottomDarkening=juce::roundToInt(bottomDarkening.getValue());
+            if(onChanged) onChanged();
+            refreshModeColour();
+        };
         roleList.selectRow(0);
         for(auto* b:{&resetOne,&resetAll,&saveDefault,&load,&save,&saveAs,&close}) scaledControls.addAndMakeVisible(*b);
         picker.addChangeListener(this);
-        resetOne.onClick=[this] { palette[selected()]=roles[selected()].factory; changedPalette(); };
+        resetOne.onClick=[this]
+        {
+            if(isModeGradientSelected()) palette.modeBottomDarkening=defaultModeDarkening;
+            else palette[selected()]=roles[selected()].factory;
+            changedPalette();
+        };
         resetAll.onClick=[this] { palette=factoryPalette(); changedPalette(); };
         saveDefault.onClick=[this] { report(writeTheme(settingsDirectory.getChildFile("Theme.xml"),palette)?"Default colours saved for new instances.":"Unable to save default colours."); };
         load.onClick=[this] { showThemeMenu(); }; save.onClick=[this] { saveFile(false); }; saveAs.onClick=[this] { saveFile(true); };
@@ -160,6 +203,8 @@ public:
     {
         closing=true;
         hexPreview.onEdit=nullptr;
+        hideBar.onClick=nullptr;
+        bottomDarkening.onValueChange=nullptr;
         hexEditor.onTextChange=nullptr; hexEditor.onReturnKey=nullptr;
         hexEditor.onEscapeKey=nullptr; hexEditor.onFocusLost=nullptr;
         picker.removeChangeListener(this); roleList.setModel(nullptr);
@@ -196,24 +241,46 @@ public:
         externalDialogActive = activeDialog;
         updateStacking();
     }
+    void refreshModeColour()
+    {
+        if (closing || !isVisible()) return;
+        roleList.repaintRow(static_cast<int>(modeGradientRow));
+        if(isModeGradientSelected()) repaint();
+    }
     void refresh(bool keepHexText=false)
     {
         look.update(palette);
-        picker.setCurrentColour(juce::Colour(palette[selected()]),juce::dontSendNotification);
-        const auto previewColour=juce::Colour(palette[selected()]);
-        const auto ink=previewColour.contrasting();
-        auto outline=colour(palette,border);
-        if(std::abs(outline.getPerceivedBrightness()-previewColour.getPerceivedBrightness())<.12f)
-            outline=previewColour.interpolatedWith(ink,.25f);
-        hexPreview.setOutline(outline);
-        hexEditor.setColour(juce::TextEditor::backgroundColourId,previewColour);
-        hexEditor.applyColourToAllText(ink);
-        hexEditor.setColour(juce::TextEditor::outlineColourId,juce::Colours::transparentBlack);
-        hexEditor.setColour(juce::TextEditor::focusedOutlineColourId,juce::Colours::transparentBlack);
-        hexEditor.setColour(juce::TextEditor::highlightColourId,ink.withAlpha(.25f));
-        hexEditor.setColour(juce::TextEditor::highlightedTextColourId,ink);
-        hexEditor.setColour(juce::CaretComponent::caretColourId,ink);
-        if(!keepHexText) normaliseHex();
+        const bool modeGradient=isModeGradientSelected();
+        hideBar.setVisible(modeGradient);
+        bottomDarkening.setVisible(modeGradient);
+        bottomDarkening.setValue(palette.modeBottomDarkening,juce::dontSendNotification);
+        bottomDarkening.setColour(juce::Slider::trackColourId,colour(palette,accent));
+        bottomDarkening.setColour(juce::Slider::backgroundColourId,colour(palette,inset));
+        bottomDarkening.setColour(juce::Slider::thumbColourId,colour(palette,value));
+        picker.setVisible(!modeGradient);
+        hexPreview.setVisible(!modeGradient);
+        if(modeGradient) hexEditor.setVisible(false);
+        resetOne.setButtonText(modeGradient?"Reset amount":"Reset colour");
+        hideBar.setToggleState(palette.hideBar,juce::dontSendNotification);
+        hideBar.repaint();
+        if(!modeGradient)
+        {
+            picker.setCurrentColour(juce::Colour(palette[selected()]),juce::dontSendNotification);
+            const auto previewColour=juce::Colour(palette[selected()]);
+            const auto ink=previewColour.contrasting();
+            auto outline=colour(palette,border);
+            if(std::abs(outline.getPerceivedBrightness()-previewColour.getPerceivedBrightness())<.12f)
+                outline=previewColour.interpolatedWith(ink,.25f);
+            hexPreview.setOutline(outline);
+            hexEditor.setColour(juce::TextEditor::backgroundColourId,previewColour);
+            hexEditor.applyColourToAllText(ink);
+            hexEditor.setColour(juce::TextEditor::outlineColourId,juce::Colours::transparentBlack);
+            hexEditor.setColour(juce::TextEditor::focusedOutlineColourId,juce::Colours::transparentBlack);
+            hexEditor.setColour(juce::TextEditor::highlightColourId,ink.withAlpha(.25f));
+            hexEditor.setColour(juce::TextEditor::highlightedTextColourId,ink);
+            hexEditor.setColour(juce::CaretComponent::caretColourId,ink);
+            if(!keepHexText) normaliseHex();
+        }
         roleList.setColour(juce::ListBox::backgroundColourId,colour(palette,inset));
         for(int row=0;row<getNumRows();++row) roleList.repaintRow(row);
         repaint(); picker.repaint();
@@ -226,7 +293,20 @@ public:
         textAt(g,"THEME EDITOR",{12,4,220,25},colour(palette,value),13,true,juce::Justification::centredLeft);
         textAt(g,"COMPONENTS",{12,34,224,15},colour(palette,text),10,true,juce::Justification::centredLeft);
         panelAt(g,{246,30,340,386},palette,panel,4.f);
-        textAt(g,roles[selected()].title,{258,34,316,30},colour(palette,value),13,true,juce::Justification::centredLeft);
+        const bool modeGradient=isModeGradientSelected();
+        textAt(g,modeGradient?modeGradientTitle:roles[selected()].title,{258,34,modeGradient?224:316,30},
+               colour(palette,value),13,true,juce::Justification::centredLeft);
+        if(modeGradient)
+        {
+            const auto top=getModeColour();
+            g.setGradientFill(juce::ColourGradient(top,0.f,78.f,
+                modeGradientBottom(top,palette),0.f,150.f,false));
+            g.fillRoundedRectangle(258.f,78.f,316.f,72.f,3.f);
+            textAt(g,"Bottom darkening",{258,160,316,25},colour(palette,value),
+                   12.5f,true,juce::Justification::centredLeft);
+            textAt(g,"0% = original solid mode colour",{258,221,316,22},
+                   colour(palette,text),11.f,false,juce::Justification::centredLeft);
+        }
     }
     void resized() override
     {
@@ -235,6 +315,8 @@ public:
         scaledControls.setTransform(juce::AffineTransform::scale(zoomScale));
         roleList.setBounds(12,51,224,357); picker.setBounds(254,74,324,264);
         // Native ColourSelector uses a 4 px inset and a 30 px preview at this size.
+        hideBar.setBounds(488,39,86,20);
+        bottomDarkening.setBounds(258,187,316,30);
         hexPreview.setBounds(258,78,316,30);
         hexEditor.setBounds(hexPreview.getLocalBounds());
         resetOne.setBounds(258,348,100,27); resetAll.setBounds(364,348,86,27); saveDefault.setBounds(456,348,118,27);
@@ -247,21 +329,24 @@ private:
     void mouseDown(const juce::MouseEvent& e) override { moving=e.mods.isLeftButtonDown() && static_cast<float>(e.getPosition().y)<30.f*zoomScale; if(moving) { dragOffset=e.getPosition(); toFront(false); } }
     void mouseDrag(const juce::MouseEvent& e) override { if(moving) setTopLeftPosition(e.getScreenPosition()-dragOffset); }
     void mouseUp(const juce::MouseEvent& e) override { moving=false; mouseMove(e); }
-    int getNumRows() override { return static_cast<int>(count); }
+    static constexpr std::size_t modeGradientRow=count;
+    static constexpr const char* modeGradientTitle="Mode gradient / colour bar";
+    bool isModeGradientSelected() const { return selected()==modeGradientRow; }
+    int getNumRows() override { return static_cast<int>(count)+1; }
     void paintListBoxItem(int row,juce::Graphics& g,int w,int h,bool selectedRow) override
     {
         if(!juce::isPositiveAndBelow(row,getNumRows())) return;
         const auto i=static_cast<std::size_t>(row);
         if(selectedRow) { g.setColour(colour(palette,accent).withAlpha(.20f)); g.fillRect(0,0,w,h); }
         const auto swatchY=(static_cast<float>(h)-16.f)*.5f;
-        g.setColour(juce::Colour(palette[i])); g.fillRoundedRectangle(5.f,swatchY,16.f,16.f,3.f);
+        g.setColour(i==modeGradientRow?getModeColour():juce::Colour(palette[i])); g.fillRoundedRectangle(5.f,swatchY,16.f,16.f,3.f);
         g.setColour(colour(palette,border)); g.drawRoundedRectangle(5.f,swatchY,16.f,16.f,3.f,1.f);
         // A one-pixel optical lift aligns the bold glyphs with the centred swatch.
-        textAt(g,roles[i].title,{27,-1,w-31,h},colour(palette,value),12.5f,true,juce::Justification::centredLeft);
+        textAt(g,i==modeGradientRow?modeGradientTitle:roles[i].title,{27,-1,w-31,h},colour(palette,value),12.5f,true,juce::Justification::centredLeft);
     }
     void listBoxItemClicked(int row,const juce::MouseEvent& e) override
     {
-        if(!e.mods.isPopupMenu() || !juce::isPositiveAndBelow(row,getNumRows())) return;
+        if(!e.mods.isPopupMenu() || !juce::isPositiveAndBelow(row,static_cast<int>(count))) return;
         const auto target=static_cast<std::size_t>(row); juce::PopupMenu menu; menu.setLookAndFeel(&look);
         menu.addItem(1,"Copy"); menu.addItem(2,"Paste",copiedColour.has_value());
         juce::Component::SafePointer<ComponentThemeEditor> safe(this);
@@ -273,13 +358,13 @@ private:
         });
     }
     void selectedRowsChanged(int) override { finishHex(); refresh(); }
-    std::size_t selected() const { return static_cast<std::size_t>(juce::jlimit(0,static_cast<int>(count)-1,roleList.getSelectedRow())); }
+    std::size_t selected() const { return static_cast<std::size_t>(juce::jlimit(0,static_cast<int>(modeGradientRow),roleList.getSelectedRow())); }
     void changeListenerCallback(juce::ChangeBroadcaster*) override
-    { if(isVisible()) { palette[selected()]=opaque(picker.getCurrentColour().getARGB()); changedPalette(); } }
+    { if(isVisible() && !isModeGradientSelected()) { palette[selected()]=opaque(picker.getCurrentColour().getARGB()); changedPalette(); } }
     void changedPalette() { if(onChanged) onChanged(); refresh(); }
     void beginHex()
     {
-        if(closing || !isVisible() || hexEditor.isVisible()) return;
+        if(closing || !isVisible() || hexEditor.isVisible() || isModeGradientSelected()) return;
         editingRole=selected();
         normaliseHex();
         hexEditor.setVisible(true);
@@ -295,12 +380,12 @@ private:
     }
     void normaliseHex()
     {
-        if(closing) return;
+        if(closing || isModeGradientSelected()) return;
         hexEditor.setText(juce::Colour(palette[selected()]).toDisplayString(false).toUpperCase(),false);
     }
     void applyHex()
     {
-        if(closing || !isVisible() || !hexEditor.isVisible() || editingRole!=selected()) return;
+        if(closing || !isVisible() || !hexEditor.isVisible() || isModeGradientSelected() || editingRole!=selected()) return;
         const auto parsed=parseThemeHex(hexEditor.getText().trim().toStdString());
         if(!parsed || *parsed==palette[selected()]) return;
         palette[selected()]=*parsed;
@@ -427,6 +512,7 @@ private:
     }
     juce::Component& anchor; Palette& palette; juce::File& themeFile; juce::File settingsDirectory;
     std::function<void()> onChanged; std::function<void(const juce::String&)> onStatus; std::function<void(bool)> onVisibility;
+    std::function<juce::Colour()> getModeColour;
     static constexpr int designWidth=590,designHeight=420;
     float zoomScale=1.f;
     ThemeLook look;
@@ -434,6 +520,8 @@ private:
     juce::ListBox roleList; ThemeColourSelector picker; ThemeHexPreview hexPreview; juce::TextEditor hexEditor;
     std::size_t editingRole=0;
     std::optional<std::uint32_t> copiedColour;
+    juce::ToggleButton hideBar{"Hide Bar"};
+    juce::Slider bottomDarkening;
     juce::TextButton resetOne{"Reset colour"},resetAll{"Reset all"},saveDefault{"Set as Default"},load{"Load"},save{"Save"},saveAs{"Save As"},close{"Close"};
     std::unique_ptr<juce::FileChooser> chooser; std::unique_ptr<juce::AlertWindow> overwriteWindow;
     bool moving=false,closing=false,externalDialogActive=false,themeMenuOpen=false; juce::Point<int> dragOffset;

@@ -3,8 +3,8 @@
 #include <array>
 #include <cstdint>
 
-// The shared component-palette engine, with Afterglow-specific semantic roles.
-// Keep these independent of APVTS, host state, the THEME blend and bank colours.
+// The SV-Sampler component-palette engine, with Afterglow-specific semantic roles.
+// Keep these independent of APVTS, host state, the artwork blend and sound preset state.
 namespace afterglowTheme
 {
 enum Role : std::size_t { background, panel, inset, border, text, value, track, knob,
@@ -12,8 +12,8 @@ enum Role : std::size_t { background, panel, inset, border, text, value, track, 
     headerFill, headerBorder, activeFill, menuBackground, menuHighlight,
     comboBackground, browserBackground, gridBackground, gateBackground, gridLine,
     targetRow, targetKnob, learnOutline, learnArmed, learnBadge, learnBadgeBorder,
-    information, effectAccent, surroundTop, surroundBottom, mainPanelBackground,
-    sequencerPanelBackground, effectTop, effectBottom, sequencer1, sequencer2, sequencer3, count };
+    information, effectAccent, mainPanelBackground, sequencerPanelBackground,
+    sequencer1, sequencer2, sequencer3, count };
 struct RoleInfo { const char* key; const char* title; std::uint32_t factory; };
 inline const std::array<RoleInfo, count> roles {{
     {"background", "Window background", 0xff1b2026},
@@ -50,17 +50,21 @@ inline const std::array<RoleInfo, count> roles {{
     {"learnBadgeBorder", "MIDI Learn badge outline", 0xffa8d8ff},
     {"information", "Information strip / fallback logo", 0xffd3d3d3},
     {"effectAccent", "Mode accent / popup borders", 0xff1479b8},
-    {"surroundTop", "Centre gradient top", 0xff24292f},
-    {"surroundBottom", "Centre gradient bottom", 0xff24292f},
     {"mainPanelBackground", "Main control panel backgrounds", 0xff171b20},
     {"sequencerPanelBackground", "Sequencer panel backgrounds", 0xff171b20},
-    {"effectTop", "Right gradient top / colour bar", 0xff1479b8},
-    {"effectBottom", "Right gradient bottom", 0xff1479b8},
     {"sequencer1", "Sequencer 1", 0xff65cbb9},
     {"sequencer2", "Sequencer 2", 0xff8d9de0},
     {"sequencer3", "Sequencer 3", 0xffdb82af}
 }};
-using Palette = std::array<std::uint32_t, count>;
+inline constexpr int defaultModeDarkening = 25;
+struct Palette
+{
+    std::array<std::uint32_t, count> colours {};
+    bool hideBar = false; // Visual theme preference, not a sound/DAW parameter.
+    int modeBottomDarkening = defaultModeDarkening;
+    std::uint32_t& operator[](std::size_t i) noexcept { return colours[i]; }
+    const std::uint32_t& operator[](std::size_t i) const noexcept { return colours[i]; }
+};
 inline Palette factoryPalette() noexcept
 {
     Palette p{};
@@ -69,7 +73,17 @@ inline Palette factoryPalette() noexcept
 }
 constexpr std::uint32_t opaque(std::uint32_t c) noexcept { return c | 0xff000000u; }
 inline juce::Colour colour(const Palette& p, Role r) { return juce::Colour(p[r]); }
+// Preserve the exact engine hue at the top; only the lower endpoint is
+// adjustable. 0% is the original solid mode colour, 100% is black.
+inline juce::Colour modeGradientBottom(juce::Colour modeColour, const Palette& p)
+{
+    return modeColour.interpolatedWith(juce::Colour(0xff000000),
+        static_cast<float>(juce::jlimit(0, 100, p.modeBottomDarkening)) * 0.01f);
+}
 
+// Explicit role selection for new components. Existing shared drawing code
+// can resolve its documented factory inks through this adapter. Unchanged
+// roles keep the original shades and alpha, including disabled states.
 inline juce::Colour resolve(const Palette& p, Role r, juce::Colour factory)
 {
     return p[r] == roles[r].factory ? factory : colour(p,r).withAlpha(factory.getAlpha());
@@ -94,6 +108,7 @@ inline juce::Colour mapColour(const Palette& p, juce::Colour factory)
 }
 inline Role sequencerRole(int bank) noexcept
 { return static_cast<Role>(static_cast<std::size_t>(sequencer1) + static_cast<std::size_t>(juce::jlimit(0, 2, bank))); }
+// Instance-owned palette provider; no global mutable GUI state.
 struct PaletteProvider
 {
     virtual ~PaletteProvider() = default;
@@ -102,7 +117,7 @@ struct PaletteProvider
 inline const Palette& getPalette(const juce::LookAndFeel& look)
 {
     if (const auto* provider=dynamic_cast<const PaletteProvider*>(&look)) return provider->getThemePalette();
-    static const Palette defaults=factoryPalette();
+    static const Palette defaults=factoryPalette(); // only integral colour values
     return defaults;
 }
 inline juce::Colour ink(const juce::LookAndFeel& look, juce::Colour factory)
@@ -112,11 +127,14 @@ inline juce::Colour ink(juce::Component& component, juce::Colour factory)
 inline juce::Colour ink(juce::TreeViewItem& item, juce::Colour factory)
 { if (auto* view=item.getOwnerView()) return ink(*view,factory); return factory; }
 
+// Complete current XML on save; missing roles in older themes use factory colours.
 inline bool writeTheme(const juce::File& target,const Palette& palette)
 {
     if (target.getParentDirectory().createDirectory().failed()) return false;
     juce::XmlElement xml("ComponentTheme");
     for(std::size_t i=0;i<count;++i) xml.setAttribute(roles[i].key,juce::Colour(palette[i]).toString());
+    xml.setAttribute("hideBar",palette.hideBar ? 1 : 0);
+    xml.setAttribute("modeBottomDarkening",juce::jlimit(0,100,palette.modeBottomDarkening));
     const juce::TemporaryFile temp(target);
     return temp.getFile().replaceWithText(xml.toString()) && temp.overwriteTargetFileWithTemporary();
 }
@@ -126,12 +144,29 @@ inline bool readTheme(const juce::File& source,Palette& result)
     const auto xml=juce::XmlDocument::parse(source);
     if(!xml || !xml->hasTagName("ComponentTheme")) return false;
     auto next=factoryPalette();
+    bool found=false;
     for(std::size_t i=0;i<count;++i)
     {
+        if (!xml->hasAttribute(roles[i].key)) continue;
+        found=true;
         const auto s=xml->getStringAttribute(roles[i].key);
-        if(i >= sequencer1 && !xml->hasAttribute(roles[i].key)) continue;
         if(s.length()!=8 || !s.containsOnly("0123456789abcdefABCDEF")) return false;
         next[i]=opaque(juce::Colour::fromString(s).getARGB());
+    }
+    if (!found) return false;
+    if (xml->hasAttribute("hideBar"))
+    {
+        const auto hidden=xml->getStringAttribute("hideBar");
+        if (hidden!="0" && hidden!="1") return false;
+        next.hideBar=(hidden=="1");
+    }
+    if (xml->hasAttribute("modeBottomDarkening"))
+    {
+        const auto amount=xml->getStringAttribute("modeBottomDarkening");
+        if (amount.length()<1 || amount.length()>3 || !amount.containsOnly("0123456789")) return false;
+        const auto percent=amount.getIntValue();
+        if (percent<0 || percent>100) return false;
+        next.modeBottomDarkening=percent;
     }
     result=next; return true;
 }

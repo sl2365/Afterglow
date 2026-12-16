@@ -416,6 +416,7 @@ private:
     Dial* themeDial = nullptr;
     Dial* browserMixDial = nullptr;
     juce::Image logoImage;
+    juce::Image backgroundImage;
     juce::ToggleButton logoMenuButton;
     juce::Label versionLabel;
     SteppedComboBox modeBox;
@@ -569,7 +570,7 @@ private:
     void saveInterfaceSettings(bool setZoomDefault = false) const;
     bool closingEditor = false;
     int observedEditorWidth = designWidth;
-    double observedThemeValue = 100.0;
+    double observedThemeValue = 50.0;
     int stableSettingsTicks = 0;
     bool settingsDirty = false;
     bool updatingFreezeControls = false;
