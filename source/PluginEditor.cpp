@@ -46,7 +46,7 @@ struct ScopedSequencerGraphicsDim
 };
 constexpr auto presetFileExtension = ".agpreset";
 constexpr auto sequencerTargetDragPrefix = "afterglow-sequencer-target:";
-constexpr int delayModeCount = 21;
+constexpr int delayModeCount = 22;
 constexpr std::array<const char*, 4> tapTimeParameterIds
 {
     "tap1Time", "tap2Time", "tap3Time", "tap4Time"
@@ -187,6 +187,7 @@ juce::Colour modeColourForId(int modeId)
         case 19: return juce::Colour(0xff7a6138); // Colour
         case 20: return juce::Colour(0xff8b5f68); // Twin Tape
         case 21: return juce::Colour(0xff6e5fa8); // Grain
+        case 22: return juce::Colour(0xff367d91); // Cycle Reverse
         default: return juce::Colour(0xff1479b8); // Digital
     }
 }
@@ -194,7 +195,6 @@ juce::Colour modeColourForId(int modeId)
 struct InterfaceSettings
 {
     int scalePercent = 100;
-    double themePercent = 50.0;
     bool sequencerOpen = false;
     bool sequencerAnimate = false;
 };
@@ -228,9 +228,6 @@ InterfaceSettings loadInterfaceSettings()
         const auto value = line.substring(separator + 1).trim();
         if (key.equalsIgnoreCase("ScalePercent"))
             settings.scalePercent = juce::jlimit(75, 300, value.getIntValue());
-        else if (key.equalsIgnoreCase("ThemePercent"))
-            settings.themePercent = juce::jlimit(0.0, 100.0,
-                                                  static_cast<double>(value.getFloatValue()));
         else if (key.equalsIgnoreCase("SequencerOpen"))
             settings.sequencerOpen = value.getIntValue() != 0;
         else if (key.equalsIgnoreCase("SequencerAnimate"))
@@ -2206,9 +2203,7 @@ public:
         moveSlider.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 56, 14);
         peakSlider.setScrollWheelEnabled(true);
         moveSlider.setScrollWheelEnabled(true);
-        peakSlider.setCentreDetent(0.0, 0.03);
         peakSlider.setDoubleClickReturnValue(true, 0.0);
-        moveSlider.setCentreDetent(0.0, 0.03);
         rateAttachment = makeSliderAttachment(afterglow::sequencer::bankId("sequencerRate", bankIndex), rateSlider);
         startAttachment = makeSliderAttachment(afterglow::sequencer::bankId("sequencerStart", bankIndex), startSlider);
         endAttachment = makeSliderAttachment(afterglow::sequencer::bankId("sequencerEnd", bankIndex), endSlider);
@@ -2691,12 +2686,14 @@ private:
     }
 
     std::unique_ptr<SliderAttachment> makeSliderAttachment(
-        const juce::String& id, juce::Slider& slider)
+        const juce::String& id, SequencerSlider& slider)
     {
         if (processor.isMidiLearnTarget(id))
             slider.getProperties().set("midiLearnId", id);
-        return std::make_unique<SliderAttachment>(processor.parameters,
-                                                   id, slider);
+        auto attachment = std::make_unique<SliderAttachment>(processor.parameters,
+                                                              id, slider);
+        slider.configureBipolarDetent();
+        return attachment;
     }
 
     void configureSavedReset(SequencerSlider& slider, juce::String id)
@@ -4504,6 +4501,7 @@ AfterglowAudioProcessorEditor::LookAndFeel::getOptionsForComboBoxPopupMenu(
 AfterglowAudioProcessorEditor::AfterglowAudioProcessorEditor(AfterglowAudioProcessor& p)
     : AudioProcessorEditor(&p), processor(p)
 {
+    processor.serviceComponentTheme(true);
     const auto storedSettings = loadInterfaceSettings();
     const auto presetsDirectory = AfterglowAudioProcessor::getPresetsDirectory();
     loadFavouritePresets();
@@ -4566,7 +4564,6 @@ AfterglowAudioProcessorEditor::AfterglowAudioProcessorEditor(AfterglowAudioProce
     feedbackDial = addDial("feedback", "FDBK", "Controls repeat regeneration. Higher values lengthen the tail; 100% sustains and values above it regenerate.");
     addDial("cross", "CROSS", "0% repeats each channel into itself; 100% swaps Left and Right. Ping-Pong forces full cross-routing.");
     auto* spreadDial = addDial("spread", "SPREAD", "Sets delayed stereo width: 0% is centred, 100% is full width and negative values reverse Left and Right.");
-    spreadDial->slider.setCentreDetent(0.0, 2.0);
     spreadDial->slider.setDoubleClickReturnValue(true, 0.0);
     addDial("duck", "DUCK", "Reduces audible delay while dry input is present. The feedback tail continues internally without attenuation.");
     addDial("duckAttack", "ATTACK", "How quickly the ducking envelope turns down the delayed signal after new input arrives.");
@@ -4576,7 +4573,7 @@ AfterglowAudioProcessorEditor::AfterglowAudioProcessorEditor(AfterglowAudioProce
     modulationAmountDial = addDial("modulationAmount", "MOD AMT", "Depth of stereo delay-time movement in the selected mode.");
     addDial("modulationRate", "MOD RATE", "Sets modulation speed, including LoFi drift, Crystal triangle motion and the Phaser notch sweep.");
     mixDial = addDial("mix", "MIX", "-100% is dry, 0% is an equal mix and 100% is wet. The centre has a tactile detent.");
-    mixDial->slider.setCentreDetent(50.0, 2.0);
+    mixDial->slider.setCentreDetent(50.0);
     mixDial->slider.setDoubleClickReturnValue(true, 50.0);
     mixDial->slider.textFromValueFunction = [](double value)
     {
@@ -4588,8 +4585,7 @@ AfterglowAudioProcessorEditor::AfterglowAudioProcessorEditor(AfterglowAudioProce
     mixDial->slider.updateText();
     lowCutDial = addDial("lowCut", "LO CUT", "Remove low frequencies from every echo, including the first. At minimum this filter is bypassed.");
     highCutDial = addDial("highCut", "HI CUT", "Remove high frequencies from every echo, including the first. At maximum this filter is bypassed.");
-    auto* outputDial = addDial("output", "OUT", "Adjust the final output level. The 0 dB centre position has a tactile detent.");
-    outputDial->slider.setCentreDetent(0.0, 0.6);
+    addDial("output", "OUT", "Adjust the final output level. The 0 dB centre position has a tactile detent.");
 
     modeBox.addItem("Analogue", 13);
     modeBox.addItem("Brigade", 3);
@@ -4598,6 +4594,7 @@ AfterglowAudioProcessorEditor::AfterglowAudioProcessorEditor(AfterglowAudioProce
     modeBox.addItem("Chromatic", 12);
     modeBox.addItem("Colour", 19);
     modeBox.addItem("Crystal", 9);
+    modeBox.addItem("Cycle Reverse", 22);
     modeBox.addItem("Digital", 1);
     modeBox.addItem("Forward Rev", 17);
     modeBox.addItem("Ghost", 5);
@@ -4755,8 +4752,19 @@ AfterglowAudioProcessorEditor::AfterglowAudioProcessorEditor(AfterglowAudioProce
         "Showing the independent Tape I/II Age and Shine controls; click for DIST, shared AGE, WOW and FLUTTER");
     twinTapeCharacterPageButton.onClick = [this]
     {
-        updateModeControlState();
         const bool headPage = twinTapeCharacterPageButton.getToggleState();
+        if (modeBox.getSelectedId() == 22)
+        {
+            cycleSettingsPageSelected = headPage;
+            updateModeControlState();
+            information.setText(headPage
+                ? "CYCLE REVERSE PAGE | FADE IN, FADE OUT, OVERLAP and PAN shape each reversed cycle.\nClick the amber page LED for DIST, AGE, WOW and FLUTTER."
+                : "CYCLE REVERSE CHARACTER PAGE | DIST, AGE, WOW and FLUTTER colour the reversed cycles.\nClick the page LED again for the dedicated Cycle Reverse controls.",
+                juce::dontSendNotification);
+            return;
+        }
+        twinTapeHeadPageSelected = headPage;
+        updateModeControlState();
         information.setText(headPage
             ? "TWIN TAPE HEAD PAGE | AGE and SHINE are independent for Tape I and Tape II.\nClick the amber page LED for shared DIST, AGE, WOW and FLUTTER."
             : "TWIN TAPE CHARACTER PAGE | DIST, shared AGE, WOW and FLUTTER colour both tape heads.\nClick the page LED again for the independent AGE I/SHINE I and AGE II/SHINE II controls.",
@@ -4765,10 +4773,8 @@ AfterglowAudioProcessorEditor::AfterglowAudioProcessorEditor(AfterglowAudioProce
     content.addAndMakeVisible(twinTapeCharacterPageButton);
 
     pitchShiftDial = addDial("pitchShift", "SHIFT", "Pitch, Pitch Rev and Pitch Lush transposition from -24 to +24 semitones. Zero preserves the original pitch.");
-    pitchShiftDial->slider.setCentreDetent(0.0, 0.15);
     pitchShiftDial->slider.setDoubleClickReturnValue(true, 0.0);
     pitchDetuneDial = addDial("pitchDetune", "DETUNE", "Stereo pitch offset: positive raises Right and lowers Left by half; negative reverses them.");
-    pitchDetuneDial->slider.setCentreDetent(0.0, 0.03);
     pitchDetuneDial->slider.setDoubleClickReturnValue(true, 0.0);
     for (size_t tap = 0; tap < multiTapCount; ++tap)
     {
@@ -4802,7 +4808,6 @@ AfterglowAudioProcessorEditor::AfterglowAudioProcessorEditor(AfterglowAudioProce
         tapPanDials[tap]->label.dragHandleOnly = true;
         tapPanDials[tap]->slider.setTextBoxStyle(
             juce::Slider::NoTextBox, false, 0, 0);
-        tapPanDials[tap]->slider.setCentreDetent(0.0, 2.0);
         tapPanDials[tap]->slider.setDoubleClickReturnValue(true, 0.0);
         tapPanDials[tap]->slider.onValueChange = [this, tap]
         {
@@ -4841,18 +4846,32 @@ AfterglowAudioProcessorEditor::AfterglowAudioProcessorEditor(AfterglowAudioProce
         false);
     themeDial->label.setJustificationType(juce::Justification::centred);
     themeDial->slider.setRange(0.0, 100.0, 0.1);
-    themeDial->slider.setValue(storedSettings.themePercent,
+    themeDial->slider.setValue(processor.componentPalette().themePercent.value_or(50.0),
                                juce::dontSendNotification);
     themeDial->slider.setDoubleClickReturnValue(true, 50.0);
-    themeDial->slider.onDefaultStateReset = [this]
+    themeDial->slider.onInitReset = [this]
     {
         themeDial->slider.setValue(50.0, juce::sendNotificationSync);
-        return true;
     };
     themeDial->slider.setTextBoxStyle(
         juce::Slider::NoTextBox, false, 0, 0);
     themeDial->slider.onValueChange = [this]
     {
+        auto& theme = processor.componentPalette();
+        const bool pendingExternalRefresh = observedThemeRevision != processor.componentThemeRevision();
+        const auto value = themeDial->slider.getValue();
+        if (theme.themePercent != value)
+        {
+            theme.themePercent = value;
+            processor.componentThemeChanged();
+        }
+        if (pendingExternalRefresh)
+        {
+            refreshComponentTheme();
+            if (componentThemeEditor != nullptr) componentThemeEditor->refresh();
+        }
+        else
+            observedThemeRevision = processor.componentThemeRevision();
         information.setText(
             "THEME | Fade between background artwork and the selected colour gradient.",
             juce::dontSendNotification);
@@ -4865,7 +4884,7 @@ AfterglowAudioProcessorEditor::AfterglowAudioProcessorEditor(AfterglowAudioProce
             *this, processor.componentPalette(),
             processor.componentThemeFile(),
             processor.componentThemeSettings(),
-            [this] { refreshComponentTheme(); },
+            [this] { processor.componentThemeChanged(); refreshComponentTheme(); },
             [this](const juce::String& message)
             {
                 information.setText(message,
@@ -4907,7 +4926,7 @@ AfterglowAudioProcessorEditor::AfterglowAudioProcessorEditor(AfterglowAudioProce
         "Browser copy of the main Mix control");
     browserMixDial->slider.setTextBoxStyle(
         juce::Slider::NoTextBox, false, 0, 0);
-    browserMixDial->slider.setCentreDetent(50.0, 2.0);
+    browserMixDial->slider.setCentreDetent(50.0);
     browserMixDial->slider.setDoubleClickReturnValue(true, 50.0);
     browserMixDial->slider.textFromValueFunction = mixDial->slider.textFromValueFunction;
     browserMixDial->slider.valueFromTextFunction = mixDial->slider.valueFromTextFunction;
@@ -5488,6 +5507,7 @@ AfterglowAudioProcessorEditor::AfterglowAudioProcessorEditor(AfterglowAudioProce
     };
     echoOffsetAttachment = std::make_unique<SliderAttachment>(
         processor.parameters, "echoOffset", echoOffsetSlider);
+    echoOffsetSlider.configureBipolarDetent();
     echoOffsetSlider.onSavedStateReset = [this]
     {
         const auto saved = processor.getSavedParameterValue("echoOffset");
@@ -5496,11 +5516,11 @@ AfterglowAudioProcessorEditor::AfterglowAudioProcessorEditor(AfterglowAudioProce
         echoOffsetSlider.setValue(*saved, juce::sendNotificationSync);
         return true;
     };
-    echoOffsetSlider.onDefaultStateReset = [this]
+    echoOffsetSlider.onInitReset = [this]
     {
         auto* parameter = processor.parameters.getParameter("echoOffset");
         if (parameter == nullptr)
-            return false;
+            return;
         echoOffsetSlider.setValue(
             parameter->convertFrom0to1(parameter->getDefaultValue()),
             juce::sendNotificationSync);
@@ -5510,7 +5530,6 @@ AfterglowAudioProcessorEditor::AfterglowAudioProcessorEditor(AfterglowAudioProce
                     echoOffsetSlider.getValue())
                 + "\nMiddle-click returned this parameter to its Init value.",
             juce::dontSendNotification);
-        return true;
     };
     content.addAndMakeVisible(echoOffsetSlider);
 
@@ -5610,7 +5629,6 @@ AfterglowAudioProcessorEditor::AfterglowAudioProcessorEditor(AfterglowAudioProce
                              * scale));
     observedEditorWidth = getWidth();
     zoomTrackingReady = true;
-    observedThemeValue = themeDial != nullptr ? themeDial->slider.getValue() : 50.0;
     saveInterfaceSettings();
     startTimerHz(30);
 }
@@ -5620,6 +5638,7 @@ AfterglowAudioProcessorEditor::~AfterglowAudioProcessorEditor()
     closingEditor = true;
     stopTimer();
     componentThemeEditor.reset();
+    processor.flushComponentTheme();
     if (zoomMenuOpen)
         juce::PopupMenu::dismissAllActiveMenus();
     presetFileChooser.reset();
@@ -5788,8 +5807,11 @@ AfterglowAudioProcessorEditor::Dial* AfterglowAudioProcessorEditor::addDial(
     content.addAndMakeVisible(dial->slider);
     content.addAndMakeVisible(dial->label);
     if (attachToParameter)
+    {
         dial->attachment = std::make_unique<SliderAttachment>(
             processor.parameters, id, dial->slider);
+        dial->slider.configureBipolarDetent();
+    }
     auto* control = dial.get();
     if (attachToParameter)
         control->slider.onSavedStateReset = [this, control]
@@ -5797,12 +5819,12 @@ AfterglowAudioProcessorEditor::Dial* AfterglowAudioProcessorEditor::addDial(
             return restoreDialFromSavedState(*control);
         };
     if (attachToParameter)
-        control->slider.onDefaultStateReset = [this, control]
+        control->slider.onInitReset = [this, control]
         {
             auto* parameter = processor.parameters.getParameter(
                 control->parameterId);
             if (parameter == nullptr)
-                return false;
+                return;
             control->slider.setValue(
                 parameter->convertFrom0to1(parameter->getDefaultValue()),
                 juce::sendNotificationSync);
@@ -5812,7 +5834,6 @@ AfterglowAudioProcessorEditor::Dial* AfterglowAudioProcessorEditor::addDial(
                         control->slider.getValue())
                     + "\nMiddle-click returned this parameter to its Init value.",
                 juce::dontSendNotification);
-            return true;
         };
     control->slider.onValueChange = [this, control] {
         if (control == leftTimeDial && linkButton.getToggleState())
@@ -5845,6 +5866,9 @@ bool AfterglowAudioProcessorEditor::restoreDialFromSavedState(Dial& dial)
 void AfterglowAudioProcessorEditor::refreshComponentTheme()
 {
     const auto& palette = processor.componentPalette();
+    observedThemeRevision = processor.componentThemeRevision();
+    if (themeDial != nullptr)
+        themeDial->slider.setValue(palette.themePercent.value_or(50.0), juce::dontSendNotification);
     lookAndFeel.setThemePalette(palette);
     zoomLookAndFeel.setThemePalette(palette);
     lookAndFeel.setPopupBorderColour(themeAccent());
@@ -6013,7 +6037,7 @@ void AfterglowAudioProcessorEditor::updatePresetBrowserVisibility()
     midiLearnButton.setVisible(! presetBrowserOpen);
     mixLockButton.setVisible(! presetBrowserOpen);
     twinTapeCharacterPageButton.setVisible(
-        ! presetBrowserOpen && modeBox.getSelectedId() == 20);
+        ! presetBrowserOpen && (modeBox.getSelectedId() == 20 || modeBox.getSelectedId() == 22));
 
     linkButton.setVisible(! presetBrowserOpen);
     pingPongButton.setVisible(! presetBrowserOpen);
@@ -7273,8 +7297,10 @@ void AfterglowAudioProcessorEditor::updateTimeControlState()
     rightTimeDial->parameterId = rightParameter;
     leftTimeDial->attachment = std::make_unique<SliderAttachment>(
         processor.parameters, leftParameter, leftTimeDial->slider);
+    leftTimeDial->slider.configureBipolarDetent();
     rightTimeDial->attachment = std::make_unique<SliderAttachment>(
         processor.parameters, rightParameter, rightTimeDial->slider);
+    rightTimeDial->slider.configureBipolarDetent();
 
     leftTimeDial->slider.setEnabled(true);
     rightTimeDial->slider.setEnabled(! linked);
@@ -7303,6 +7329,7 @@ void AfterglowAudioProcessorEditor::updateTimeControlState()
             tapSync ? tapDivisionParameterIds[tap]
                     : tapTimeParameterIds[tap],
             tapTimeDials[tap]->slider);
+        tapTimeDials[tap]->slider.configureBipolarDetent();
         tapTimeDials[tap]->help = tapSync
             ? "Tap " + juce::String(static_cast<int>(tap) + 1)
                 + " tempo-synchronised note division. Global Sync preserves its stored millisecond value."
@@ -7368,6 +7395,9 @@ void AfterglowAudioProcessorEditor::updateContextSensitiveHelp(
             case 21:
                 feedbackDial->help = "Regeneration recirculates the overlapping forward grains, allowing pitch, scatter and texture to build across the tail.";
                 break;
+            case 22:
+                feedbackDial->help = "Regeneration feeds completed reversed cycles back through the capture buffer for rhythmic alternating-direction repeats.";
+                break;
             default:
                 feedbackDial->help = "Sets repeat regeneration. Higher values lengthen the tail; 100% sustains and values above it self-regenerate.";
                 break;
@@ -7399,6 +7429,9 @@ void AfterglowAudioProcessorEditor::updateContextSensitiveHelp(
                 break;
             case 21:
                 modulationAmountDial->help = "In Grain, increases the stereo scatter between overlapping grains; MOD RATE controls how quickly that scatter moves.";
+                break;
+            case 22:
+                modulationAmountDial->help = "In Cycle Reverse, modulates the playback position within each captured slice without changing cycle timing.";
                 break;
             default:
                 modulationAmountDial->help = "Controls the depth of smooth stereo delay-time movement in this mode.";
@@ -7433,6 +7466,11 @@ void AfterglowAudioProcessorEditor::updateContextSensitiveHelp(
                     : "Shared Twin Tape Age darkens and saturates both heads while preserving their independent Age and Shine settings.";
                 break;
             case 21: characterDial->help = "In Grain, shortens the overlapping grain windows, increases scatter and reduces floating-converter resolution."; break;
+            case 22:
+                characterDial->help = cycleSettingsPageSelected
+                    ? "Fade Out sets the release of each reversed slice as a percentage of its cycle time."
+                    : "Age reduces floating-converter resolution in the reversed repeats.";
+                break;
             default: characterDial->help = "AGE is not used in this mode."; break;
         }
     }
@@ -7442,12 +7480,13 @@ void AfterglowAudioProcessorEditor::updateModeControlState()
 {
     const int selectedMode = modeBox.getSelectedId();
     const bool twinTapeEnabled = selectedMode == 20;
-    const bool twinTapeHeadPage = twinTapeEnabled
-        && twinTapeCharacterPageButton.getToggleState();
+    const bool cycleReverseEnabled = selectedMode == 22;
+    const bool twinTapeHeadPage = twinTapeEnabled && twinTapeHeadPageSelected;
+    const bool cycleSettingsPage = cycleReverseEnabled && cycleSettingsPageSelected;
     const bool ageEnabled = (selectedMode >= 1 && selectedMode <= 9)
                          || selectedMode == 12 || selectedMode == 13
                          || selectedMode == 18 || selectedMode == 19
-                         || selectedMode == 21;
+                         || selectedMode == 21 || cycleReverseEnabled;
     const bool phaserEnabled = selectedMode == 10;
     const bool ghostEnabled = selectedMode == 5;
     const bool lushPitchEnabled = selectedMode == 11;
@@ -7458,10 +7497,19 @@ void AfterglowAudioProcessorEditor::updateModeControlState()
     distortionTypeBox.setEnabled(true);
     distortionTypeLabel.setEnabled(true);
     twinTapeCharacterPageButton.setVisible(
-        twinTapeEnabled && ! presetBrowserOpen);
-    twinTapeCharacterPageButton.setTooltip(twinTapeHeadPage
-        ? "Showing the independent Tape I/II Age and Shine controls; click for DIST, shared AGE, WOW and FLUTTER"
-        : "Showing DIST, shared AGE, WOW and FLUTTER; click for the independent Tape I/II Age and Shine controls");
+        (twinTapeEnabled || cycleReverseEnabled) && ! presetBrowserOpen);
+    if (twinTapeEnabled || cycleReverseEnabled)
+        twinTapeCharacterPageButton.setToggleState(
+            twinTapeHeadPage || cycleSettingsPage, juce::dontSendNotification);
+    twinTapeCharacterPageButton.setName(cycleReverseEnabled
+        ? "Cycle Reverse Character Page" : "Twin Tape Character Page");
+    twinTapeCharacterPageButton.setTooltip(cycleReverseEnabled
+        ? (cycleSettingsPage
+            ? "Showing FADE IN, FADE OUT, OVERLAP and PAN; click for DIST, AGE, WOW and FLUTTER"
+            : "Showing DIST, AGE, WOW and FLUTTER; click for FADE IN, FADE OUT, OVERLAP and PAN")
+        : (twinTapeHeadPage
+            ? "Showing the independent Tape I/II Age and Shine controls; click for DIST, shared AGE, WOW and FLUTTER"
+            : "Showing DIST, shared AGE, WOW and FLUTTER; click for the independent Tape I/II Age and Shine controls"));
     echoOffsetSlider.setEnabled(echoOffsetEnabled);
     echoOffsetLabel.setEnabled(echoOffsetEnabled);
     echoOffsetLabel.setColour(
@@ -7480,11 +7528,12 @@ void AfterglowAudioProcessorEditor::updateModeControlState()
         dial->attachment.reset();
         dial->parameterId = parameterId;
         dial->label.setText(label, juce::dontSendNotification);
+        dial->label.setTooltip("Drag " + juce::String(label) + " onto a sequencer target slot");
         dial->help = help;
-        dial->slider.clearCentreDetent();
         dial->slider.setDoubleClickReturnValue(true, defaultValue);
         dial->attachment = std::make_unique<SliderAttachment>(
             processor.parameters, parameterId, dial->slider);
+        dial->slider.configureBipolarDetent();
         dial->slider.setEnabled(true);
         dial->label.setEnabled(true);
     };
@@ -7498,6 +7547,17 @@ void AfterglowAudioProcessorEditor::updateModeControlState()
                    "Tape II wear. Its separate warble and dropouts keep both tape heads moving independently.", 20.0);
         attachDial(modeDials[3], "twinTapeShine2", "SHINE II",
                    "Tape II brightness. Use a different setting from Tape I to separate the two pitch layers.", 100.0);
+    }
+    else if (cycleSettingsPage && modeDials.size() >= 4)
+    {
+        attachDial(modeDials[0], "cycleFadeIn", "FADE IN",
+                   "Fade In sets the attack of each reversed slice as a percentage of its cycle time.", 5.0);
+        attachDial(modeDials[1], "cycleFadeOut", "FADE OUT",
+                   "Fade Out sets the release of each reversed slice as a percentage of its cycle time.", 5.0);
+        attachDial(modeDials[2], "cycleOverlap", "OVERLAP",
+                   "Overlap crossfades consecutive reverse cycles from 0 to 50% of the cycle length without changing the repeat rhythm.", 10.0);
+        attachDial(modeDials[3], "cyclePan", "PAN",
+                   "Pan balances the reversed stereo wet signal from left to right. Zero is centred; feedback and dry audio are unaffected.", 0.0);
     }
     else if (modeDials.size() >= 4)
     {
@@ -7534,8 +7594,6 @@ void AfterglowAudioProcessorEditor::updateModeControlState()
                        "Tape I level before the two heads are blended and sent into Feedback.", 0.0);
             attachDial(lowCutDial, "twinTapeGain2", "GAIN II",
                        "Tape II level before the two heads are blended and sent into Feedback.", 0.0);
-            highCutDial->slider.setCentreDetent(0.0, 0.6);
-            lowCutDial->slider.setCentreDetent(0.0, 0.6);
         }
         else
         {
@@ -7554,72 +7612,72 @@ void AfterglowAudioProcessorEditor::updateModeControlState()
             pitchShiftDial->label.setText("TAPE I", juce::dontSendNotification);
             pitchShiftDial->parameterId = "twinTapeSpeed1";
             pitchShiftDial->help = "Tape I direction and speed: Reverse Fast/Normal/Slow or forward Slow/Normal/Fast.";
-            pitchShiftDial->slider.clearCentreDetent();
             pitchShiftDial->slider.setDoubleClickReturnValue(true, 4.0);
             pitchShiftDial->attachment = std::make_unique<SliderAttachment>(
                 processor.parameters, "twinTapeSpeed1", pitchShiftDial->slider);
+            pitchShiftDial->slider.configureBipolarDetent();
 
             pitchDetuneDial->label.setText("TAPE II", juce::dontSendNotification);
             pitchDetuneDial->parameterId = "twinTapeSpeed2";
             pitchDetuneDial->help = "Tape II direction and speed. Different head settings create octave layers and reverse textures.";
-            pitchDetuneDial->slider.clearCentreDetent();
             pitchDetuneDial->slider.setDoubleClickReturnValue(true, 4.0);
             pitchDetuneDial->attachment = std::make_unique<SliderAttachment>(
                 processor.parameters, "twinTapeSpeed2", pitchDetuneDial->slider);
+            pitchDetuneDial->slider.configureBipolarDetent();
         }
         else if (phaserEnabled)
         {
             pitchShiftDial->label.setText("RES", juce::dontSendNotification);
             pitchShiftDial->parameterId = "phaserResonance";
             pitchShiftDial->help = "Phaser resonance. Higher settings reinforce the moving notches inside the delay feedback path.";
-            pitchShiftDial->slider.clearCentreDetent();
             pitchShiftDial->slider.setDoubleClickReturnValue(true, 30.0);
             pitchShiftDial->attachment = std::make_unique<SliderAttachment>(
                 processor.parameters, "phaserResonance", pitchShiftDial->slider);
+            pitchShiftDial->slider.configureBipolarDetent();
 
             pitchDetuneDial->label.setText("STAGE", juce::dontSendNotification);
             pitchDetuneDial->parameterId = "phaserStages";
             pitchDetuneDial->help = "Number of all-pass Phaser stages: 2, 4, 6, 8, 10 or 12. More stages create more moving notches.";
-            pitchDetuneDial->slider.clearCentreDetent();
             pitchDetuneDial->slider.setDoubleClickReturnValue(true, 12.0);
             pitchDetuneDial->attachment = std::make_unique<SliderAttachment>(
                 processor.parameters, "phaserStages", pitchDetuneDial->slider);
+            pitchDetuneDial->slider.configureBipolarDetent();
         }
         else if (ghostEnabled)
         {
             pitchShiftDial->label.setText("SHIFT", juce::dontSendNotification);
             pitchShiftDial->parameterId = "ghostShift";
             pitchShiftDial->help = "Ghost shift from -1000 to +1000 Hz. Centre is neutral; small values create slow spectral movement.";
-            pitchShiftDial->slider.setCentreDetent(0.0, 0.75);
             pitchShiftDial->slider.setDoubleClickReturnValue(true, 0.0);
             pitchShiftDial->attachment = std::make_unique<SliderAttachment>(
                 processor.parameters, "ghostShift", pitchShiftDial->slider);
+            pitchShiftDial->slider.configureBipolarDetent();
 
             pitchDetuneDial->label.setText("DETUNE", juce::dontSendNotification);
             pitchDetuneDial->parameterId = "ghostDetune";
             pitchDetuneDial->help = "Ghost Left/Right shift separation from 0 to 100 Hz. Higher values pan and beat more rapidly.";
-            pitchDetuneDial->slider.clearCentreDetent();
             pitchDetuneDial->slider.setDoubleClickReturnValue(true, 14.0);
             pitchDetuneDial->attachment = std::make_unique<SliderAttachment>(
                 processor.parameters, "ghostDetune", pitchDetuneDial->slider);
+            pitchDetuneDial->slider.configureBipolarDetent();
         }
         else
         {
             pitchShiftDial->label.setText("SHIFT", juce::dontSendNotification);
             pitchShiftDial->parameterId = "pitchShift";
             pitchShiftDial->help = "Pitch, Pitch Rev and Pitch Lush transposition from -24 to +24 semitones. Zero preserves the original pitch.";
-            pitchShiftDial->slider.setCentreDetent(0.0, 0.15);
             pitchShiftDial->slider.setDoubleClickReturnValue(true, 0.0);
             pitchShiftDial->attachment = std::make_unique<SliderAttachment>(
                 processor.parameters, "pitchShift", pitchShiftDial->slider);
+            pitchShiftDial->slider.configureBipolarDetent();
 
             pitchDetuneDial->label.setText("DETUNE", juce::dontSendNotification);
             pitchDetuneDial->parameterId = "pitchDetune";
             pitchDetuneDial->help = "Stereo pitch offset. Positive raises Right and lowers Left; negative reverses them.";
-            pitchDetuneDial->slider.setCentreDetent(0.0, 0.03);
             pitchDetuneDial->slider.setDoubleClickReturnValue(true, 0.0);
             pitchDetuneDial->attachment = std::make_unique<SliderAttachment>(
                 processor.parameters, "pitchDetune", pitchDetuneDial->slider);
+            pitchDetuneDial->slider.configureBipolarDetent();
         }
 
         const bool pitchPanelEnabled = pitchEnabled || phaserEnabled
@@ -7690,6 +7748,9 @@ void AfterglowAudioProcessorEditor::updateModeControlState()
                             juce::dontSendNotification);
     else if (selectedMode == 20)
         information.setText("MODE: TWIN TAPE | Two independent variable-speed tape heads can run forward or reverse at half, normal or double speed\nAGE, SHINE and GAIN are separate per head; Freeze loops the resulting wet sound.",
+                            juce::dontSendNotification);
+    else if (selectedMode == 22)
+        information.setText("MODE: CYCLE REVERSE | Capture complete timed slices and play them backwards at their original speed.\nThe amber page LED switches between FADE IN/OUT, OVERLAP and PAN or the shared character controls.",
                             juce::dontSendNotification);
     else if (selectedMode == 21)
         information.setText("MODE: GRAIN | Four overlapping forward grains turn each delay into a smooth pitch-moving texture\nSHIFT/DETUNE set pitch; AGE shortens and scatters the grains while MOD controls their moving spread.",
@@ -8030,6 +8091,13 @@ void AfterglowAudioProcessorEditor::resized()
 
 void AfterglowAudioProcessorEditor::timerCallback()
 {
+    processor.serviceComponentTheme();
+    if (observedThemeRevision != processor.componentThemeRevision())
+    {
+        refreshComponentTheme();
+        // Replace stale hex text too, so focus loss cannot restore an old theme colour.
+        if (componentThemeEditor != nullptr) componentThemeEditor->refresh();
+    }
     if (componentThemeEditor != nullptr)
         componentThemeEditor->setExternalDialogActive(
             presetFileChooser != nullptr
@@ -8086,13 +8154,9 @@ void AfterglowAudioProcessorEditor::timerCallback()
         setZoomPercent(processor.getEditorZoomPercent());
 
     const int currentWidth = getWidth();
-    const double currentTheme = themeDial != nullptr
-                              ? themeDial->slider.getValue() : 50.0;
-    if (currentWidth != observedEditorWidth
-        || std::abs(currentTheme - observedThemeValue) > 0.0001)
+    if (currentWidth != observedEditorWidth)
     {
         observedEditorWidth = currentWidth;
-        observedThemeValue = currentTheme;
         stableSettingsTicks = 0;
         settingsDirty = true;
     }
@@ -8115,8 +8179,8 @@ void AfterglowAudioProcessorEditor::saveInterfaceSettings(
     const int scalePercent = setZoomDefault
         ? processor.getEditorZoomPercent()
         : loadInterfaceSettings().scalePercent;
-    const double themePercent = themeDial != nullptr
-        ? juce::jlimit(0.0, 100.0, themeDial->slider.getValue()) : 50.0;
+    // Legacy INI mirrors the shared position; it never supplies theme state.
+    const double themePercent = processor.componentPalette().themePercent.value_or(50.0);
     juce::String text;
     text << "; Afterglow interface settings\r\n"
          << "[GUI]\r\n"

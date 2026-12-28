@@ -19,7 +19,7 @@
 
 # Introduction
 
-**Afterglow** is a Windows x64 stereo VST3 delay by sl23 for the Dead Channel Audio plugin suite. It combines 21 delay modes, independent stereo timing, four-tap delay, 17 input distortion types, diffusion, modulation, ducking, wet Freeze and three independent 32-step modulation sequencers with a shared Gate.
+**Afterglow** is a Windows x64 stereo VST3 delay by sl23 for the Dead Channel Audio plugin suite. It combines 22 delay modes, independent stereo timing, four-tap delay, 17 input distortion types, diffusion, modulation, ducking, wet Freeze and three independent 32-step modulation sequencers with a shared Gate.
 
 Credits: Many thanks to Artvera for the logo and background graphics.
 
@@ -36,7 +36,7 @@ Credits: Many thanks to Artvera for the logo and background graphics.
 | Section | Contents |
 |---|---|
 | [Quick start](#quick-start) | Create a basic delay |
-| [Delay modes](#delay-modes) | All 21 engines and their character |
+| [Delay modes](#delay-modes) | All 22 engines and their character |
 | [Controls](#controls) | Timing, feedback, modulation, filtering and interface |
 | [Sequencer and Gate](#sequencer-and-gate) | Three banks, targets and rhythmic gating |
 | [Portable data](#portable-data) | Presets, themes and sequences |
@@ -85,6 +85,7 @@ flowchart LR
 | Brigade | Dark bucket-brigade echo |
 | Ghost | Frequency-shifted repeats |
 | Grain | Continuous granular repeats |
+| Cycle Reverse | Rhythmic, captured reverse cycles with adjustable envelopes |
 | Pitch | Accumulating pitch intervals |
 | Pitch Rev | Transposed reverse grains |
 | LoFi | Worn, unstable tape |
@@ -159,6 +160,21 @@ The spectral displacement accumulates naturally through the feedback loop, inclu
 Uses four constant-energy, Hann-overlapped forward grains per channel. Shift transposes the grain playback from -24 to +24 semitones and Detune separates the two channels; unlike Pitch, the overlapping grain stream remains active at a zero-semitone shift.
 
 Age shortens the windows, increases their stereo scatter and progressively reduces floating-converter resolution. Mod Amount expands the moving scatter and Mod Rate changes its speed. The complete granular return enters Feedback and is also available to every Multi-Tap head.
+
+#### Cycle Reverse
+
+Records complete timed slices of the delay input and feedback, then plays each slice backwards at its original speed. The Left/Right Time or Host Sync divisions set the respective cycle lengths; all four Multi-Tap heads also support reversed cycles. A new captured slice starts on each cycle boundary. Transport starts, stops and detected seeks/loops discard the previous cycle capture; Wet Freeze remains an independent effect.
+
+Click the central amber LED in the character panel to switch between the ordinary DIST, AGE, WOW and FLUTTER controls and the dedicated Cycle Reverse page (shown first when selecting this mode). Age reduces converter resolution; Wow, Flutter and the MOD controls vary the read position inside the slice without changing its cycle length.
+
+| Control | Function |
+|---|---|
+| FADE IN | Attack of each reversed slice, 0–100% of its cycle length (default 5%). |
+| FADE OUT | Release of each reversed slice, 0–100% of its cycle length (default 5%). |
+| OVERLAP | Crossfades successive slices, 0–50% of the cycle length (default 10%), without shortening the cycle. |
+| PAN | Stereo wet balance, -100% left to 100% right (default 0%, centre detent); independent of dry and feedback. |
+
+A short anti-click ramp remains at zero fade. Fade and overlap changes take effect at the next cycle boundary. All four dedicated controls support preset storage, host automation, MIDI Learn and sequencer targets.
 
 #### Pitch
 
@@ -240,7 +256,7 @@ Pairs a clear forward audible repeat with a separate reverse-grain regeneration 
 
 #### Feedback, Freeze and stereo image
 
-- Hold Shift while dragging or scrolling over a knob or slider for finer adjustment. Shift also gives finer movement for sequencer steps and target Depth controls.
+- Hold Shift before dragging, or while scrolling over a knob or slider, for one-fifth movement. Bipolar knobs catch their exact neutral value when crossing it, including during fine adjustment and scrolling. A normal drag has a small centre catch; fine movement can leave the centre by the next legal increment. Unipolar knobs have no detents. Typed values, preset and Init resets, automation and MIDI Learn are not snapped. Shift also gives finer movement for sequencer steps and target Depth controls.
 - Feedback runs from 0% to 200%. The displayed 0-80% maps directly to loop regeneration. From 80-97%, a smooth transition reaches the high-feedback square-root response; 97-100% continues through exact unity. The displayed 100-200% range maps linearly to 100-125% internal regeneration.
 
   Above exact unity, a common unity-slope saturation fades in after each mode's own feedback colour, retaining self-oscillation while giving loud limit cycles a denser, warmer harmonic shape. Pitch Rev adds a small fixed transposition-dependent loop loss above unity so large shifts can leave the audible band instead of locking into a permanent sub-bass tone.
@@ -277,7 +293,7 @@ Pairs a clear forward audible repeat with a separate reverse-grain regeneration 
 
 - Per-mode saturation and a stereo-linked static wet-output knee keep dense tails controlled without envelope detection, compressor pumping or time-varying gain inside the feedback loop. The safety stage is exactly transparent below -2 dBFS, approaches a -0.5 dBFS wet ceiling and remains before MIX and OUT so deliberate output boosting is still available.
 - MIX balance and OUT gain.
-- MIX has a 50% centre detent; OUT has a 0 dB centre detent. Their indicator arcs grow outwards from their centre positions.
+- MIX has a 0% displayed centre detent (50% internally); OUT has a 0 dB centre detent. Their indicator arcs grow outwards from their centre positions.
 - The padlock beside the main MIX control preserves the current Mix level across preset changes. Its icon turns yellow while locked, and adjusting either visible Mix knob updates the retained level.
 - Left-double-clicking a parameter restores its value from the current preset or host-saved state. Middle-clicking restores that individual parameter to its factory Init value instead. Saving or Save As establishes the new left-double-click reset values immediately. Theme remains a global interface setting and keeps its independent reset.
 - Low Cut and High Cut applied to every echo, including the first.
@@ -287,7 +303,7 @@ Pairs a clear forward audible repeat with a separate reverse-grain regeneration 
 
   Type changes crossfade smoothly, stateful choices use bounded preallocated state and DC removal where required, and input distortion never re-processes recirculating repeats.
 - Wow and Flutter add user-controlled movement in every ordinary mode. Tape I, Tape II, Chromatic, Brigade, Analogue, HiFi and LoFi retain mode-specific movement so selecting the mode alone changes its character. Twin Tape replaces these two controls with independent `AGE II` and `SHINE II` controls; each tape head already has its own speed variation and wear motion.
-- AGE changes character according to the selected mode; see the individual delay descriptions above. Phaser disables it, Pitch Lush replaces it with `P MIX`, and Twin Tape exposes independent head Age controls.
+- AGE changes character according to the selected mode; see the individual delay descriptions above. Phaser disables it, Pitch Lush replaces it with `P MIX`, Twin Tape exposes independent head Age controls, and Cycle Reverse reduces converter resolution.
 
 #### Editing and contextual information
 
@@ -309,11 +325,11 @@ Pairs a clear forward audible repeat with a separate reverse-grain regeneration 
 
 - The small THEME knob beside Power has no numerical readout. At 0% it displays the embedded `Resources/background.png` artwork (or the existing JPEG fallback); at 50% artwork and gradient are equally blended; at 100% only the selected engine colour gradient remains. Missing artwork shows the gradient. Both surrounds use one fixed expanded-editor mapping.
 
-  New installations and middle- or double-click reset use 50%; existing saved ThemePercent preferences are retained. The outline-free seven-pixel colour bar always uses the exact engine colour at full opacity unless Hide Bar is ticked.
+  Factory defaults and middle- or double-click reset use 50%; the current THEME position is stored with the complete active theme. The outline-free seven-pixel colour bar always uses the exact engine colour at full opacity unless Hide Bar is ticked.
 - The gear opens the movable, zoom-aware Theme Editor with 39 editable colour swatches. Click a colour preview to enter a six-digit RGB hex code, or right-click a swatch to Copy or Paste.
 - Mode gradient / colour bar previews the current engine colour. Bottom darkening ranges from 0% (solid) to 100% (black at the bottom), default 25%. Hide Bar is independent of artwork blend and target dials. Engine hue is fixed; older fixed-gradient attributes are ignored.
-- Load lists `.xml` themes in Themes and its subfolders. Save updates the associated file after confirmation, or opens Save As. Set as Default saves the palette for new instances. Reset all restores 25% darkening and shows the bar.
-- Themes apply immediately and remain separate from effect presets, DAW state and THEME amount.
+- Load lists `.xml` themes in Themes and its subfolders. Save updates the associated file after confirmation, or opens Save As. Set as Default saves the complete fallback theme. Reset all restores factory colours, 50% THEME, 25% darkening and a visible bar.
+- All instances share the complete active theme, including every colour, THEME position, Bottom darkening and Hide Bar. Changes apply immediately and the last-used theme is automatically restored across host sessions. Older themes use factory values for missing settings. DAW projects and effect presets cannot override the active theme, and named theme files are never automatically overwritten.
 - Click the visible logo to open GUI Zoom.
 - Use the header preset field, previous/next arrows or mouse wheel to navigate presets. Clicking the field opens a scrollable list of up to 20 visible rows.
 
@@ -325,7 +341,7 @@ Pairs a clear forward audible repeat with a separate reverse-grain regeneration 
 - The current zoom belongs to the plugin instance and is saved and restored by the DAW independently of effect presets. Resizing or choosing an ordinary zoom item never changes the global default; only `Set as Default` writes `ScalePercent` in `Root\Afterglow_Data\Settings\Settings.ini`. Theme and the remaining interface preferences stay global.
 
   On first use, an existing `Root\Afterglow` folder is renamed automatically with its complete contents intact.
-- Component-colour defaults are stored in `Root\Afterglow_Data\Settings\Theme.xml`, while shareable `.xml` files are listed from `Root\Afterglow_Data\Themes`. Existing `.theme` files contain XML and can be renamed to `.xml` to appear in Load.
+- The complete active theme is automatically stored in `Root\Afterglow_Data\Settings\ActiveTheme.xml`. Explicit defaults are stored in `Root\Afterglow_Data\Settings\Theme.xml` and used if the active snapshot is missing or invalid, while shareable `.xml` files are listed from `Root\Afterglow_Data\Themes`. Existing `.theme` files contain XML and can be renamed to `.xml` to appear in Load.
 
   If the portable Settings folder cannot be created or written, only the component-theme files fall back to `%APPDATA%\Dead Channel Audio\Afterglow_Data`; the existing storage policy for every other setting remains unchanged.
 - The list-icon button opens the preset browser in place of the main controls without changing the GUI height.
@@ -339,9 +355,9 @@ Pairs a clear forward audible repeat with a separate reverse-grain regeneration 
 
   The floppy-disk icon saves the current preset, or invokes Save As when no preset has yet been saved or loaded; the floppy-disk-with-pencil icon always creates a new file or copy; and the folder icon opens the selected preset folder.
 
-  Whenever the final destination already exists, Afterglow displays a themed `Overwrite Preset?` warning and writes only after `Overwrite` is chosen; Cancel or Escape leaves the file, current selection and saved reset baseline unchanged. Afterglow presets use the `.agpreset` extension and the current state schema only.
+  Whenever the final destination already exists, Afterglow displays a themed `Overwrite Preset?` warning and writes only after `Overwrite` is chosen; Cancel or Escape leaves the file, current selection and saved reset baseline unchanged. Afterglow presets use the `.agpreset` extension. Older presets with missing parameters or missing/blank values load using factory defaults, not the previously active sound. Recognised saved settings remain intact; missing waveform metadata defaults to Sine without changing saved steps. Save or Save As writes the completed current-format preset. Loading alone never rewrites the original file. Invalid, foreign or future-format files are still rejected, and numeric target assignments from unverified historical catalogues default to unassigned.
 
-  The active preset reference survives editor and host-project reopening but is stripped from preset files; Theme, GUI scale and browser state remain global rather than becoming preset data.
+  The active preset reference survives editor and host-project reopening but is stripped from preset files; Theme and browser state stay independent of presets; GUI scale is recalled per host instance.
 - While the preset browser is open, the header Theme control is temporarily replaced by a compact MIX copy. It controls the same Mix parameter as the main knob, has no numerical readout and cannot be dragged to a sequencer target. Closing the browser restores Theme.
 
 
@@ -395,7 +411,8 @@ Afterglow_Data/
 ├── Settings/
 │   ├── Settings.ini
 │   ├── Favourites.ini
-│   └── Theme.xml
+│   ├── Theme.xml
+│   └── ActiveTheme.xml
 └── Themes/          (.xml)
 ```
 
@@ -420,18 +437,20 @@ Project root: `_Projects\Afterglow`, beside the shared `_Projects\_Tools` folder
 4. Use the portable Windows x64 plugin at `dist\Afterglow.vst3`.
 5. If the build fails, send the newly generated `Results.log`.
 
-The build uses JUCE 9.0.4, CMake 4.4.2 and Visual Studio Community 2026 x64 from the existing shared tool folders. It does not install the plugin automatically.
+The build uses JUCE 9.0.4, CMake 4.5.1 and Visual Studio Community 2026 x64 from the existing shared tool folders. It does not install the plugin automatically.
 
 
 ## Testing
 
 Use a fresh instance in a Windows x64 VST3 host. These are suggested validation checks, not completed test results.
 
-- Verify all 21 modes, stereo and synced timing, Link L/R restoration and four-tap operation (except Twin Tape).
+- Verify all 22 modes, stereo and synced timing, Link L/R restoration and four-tap operation (except Twin Tape). Test Cycle Reverse with a short rhythmic loop, zero feedback, the fade/overlap extremes, PAN, both character pages, transport seeks and preset recall.
 - Compare feedback below unity, at unity and above unity at a safe monitoring level. Test Cross, Ping-Pong and Spread independently.
 - Test Freeze momentary/toggle, buffer length, timed release and return to the live delay.
 - Check ducking, diffusion, modulation, filters and all distortion types; compare dry/wet balance and output gain.
 - Verify all three sequencer banks, 16 targets per bank, target moves, Depth/Phase, independent timing and all five shared Gate routes.
+- Open an older preset with missing parameter nodes or values, then Save As and reload the completed file. Verify that valid stored values survive, missing values use Init rather than the previous sound, and unrelated global theme and instance MIDI settings remain unchanged.
+- Drag and scroll bipolar controls across their centre, including Shift fine adjustment; verify normal departure from centre and smooth unipolar movement without additional detents.
 - Save and reload presets and sequences; verify MIX lock, reset gestures, favourites, theme settings and instance-specific MIDI Learn, including editor-closed operation.
 - Check zoom, editor reopening, host bypass, multiple instances and normal host shutdown.
 

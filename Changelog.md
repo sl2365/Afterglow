@@ -1,5 +1,32 @@
 # Afterglow — Changelog
 
+## 1.98.1 — Windows build correction — 28 December 2026
+
+- Correct both MSVC C2589 errors in the Cycle Reverse wet PAN calculation: use JUCE jmax/jmin instead of Windows macro-sensitive std::max/min. Define NOMINMAX before windows.h to avoid further collisions. The balance math is unchanged.
+- Correct C4189 by removing the unused local pointer to the OUT dial, while retaining the dial, binding, tooltip and layout. No audio engine, parameter, preset or interface behaviour changes.
+- Validate the corrected PAN expressions under simulated Windows-style min/max macros; re-run the unchanged standalone Cycle Reverse DSP tests. Full Windows VST3 build requires local validation.
+
+## 1.98.0 — Cycle Reverse delay engine — 28 December 2026
+
+- Add Cycle Reverse as the 22nd delay engine, with independent captured reverse cycles for stereo and Quad timing, including Host Sync, adjustable fades, overlap and wet pan. Reuse the existing character-panel amber LED and four-knob grid to expose the new controls without changing Twin Tape's page selection or other panel layouts.
+- Retain DIST, AGE, WOW and FLUTTER, feedback and the existing wet processing. Crossfade recorded slices at their boundaries, capture from the normal input/feedback path and clear the previous Cycle Reverse capture at detected transport discontinuities. No new processing latency is reported to the host.
+- Append four named parameters and sequencer targets, support MIDI Learn and bipolar PAN centre detent, and migrate schema-45 and older compatible presets without changing the existing mode or target IDs. Add the new engine's mode colour and update the README.
+- Standalone C++17 DSP tests (ASan/UBSan, leak detection unavailable in the sandbox) passed reverse order, overlap, fractional timing, extreme automation, ring-buffer wrapping, six independent readers and transport resets. Extracted schema-46 completion and detent tests passed using stand-in JUCE state interfaces. Windows JUCE build, PHI audio and GUI behaviour require local validation.
+
+## 1.97.9 — Template 0.1.83 tolerant presets and bipolar centre detents — 28 December 2026
+
+- Use the exact Template v0.1.83 PresetStateCompatibility helper for both preset and host-state restoration. Complete missing parameters/blank values from an immutable factory state, preserve recognised values, default missing waveform selections to Sine and write the complete schema 45 tree on Save/Save As. Do not rewrite files on load.
+- Retain Afterglow's released delay-style and schema-44 Output/Feedback choice migrations, stable target catalogue order, legacy first-owner conflict handling, current-schema validation and independent MIDI Learn/zoom/theme storage.
+- Copy the exact shared CentreDetent and CentreDetentedSlider headers. Configure each rotary after its real parameter attachment, including mode-dependent controls and both MIX knobs. Only bipolar neutral values catch; no endpoint detents. Retain native legal increments, Shift precision, parameter ranges, host gestures and reset functions.
+- Restore the supplied README layout and update relevant usage, including the existing v1.97.8 global complete theme. No delay DSP, parameter ID, choice order, theme implementation, resource or layout changes.
+- C++17/UBSan tests using stand-in JUCE state interfaces passed completion, migration, validation and centre-detent helper checks. All 926 supplied preset XML files passed an input-format scan. The full Windows JUCE build, actual preset round trips, GUI gestures and PHI remain unverified.
+
+## 1.97.8 — Global complete theme persistence — 17 December 2026
+
+- Port the working Simulant v1.34.2 global theme store: all Afterglow instances follow the active complete theme, with automatic atomic snapshot writes and restoration across host sessions.
+- Persist all 39 RGB roles, the THEME knob, Hide Bar, Bottom darkening and named-theme association together. Save/Save As/Set as Default include the complete theme; older files use factory defaults for missing fields. Never auto-overwrite named themes.
+- Theme settings are independent of sound presets and DAW projects. Preserve the exact engine mode colours, gradient and artwork, DSP, UI geometry, MIDI Learn and parameter IDs. Windows/PHI validation remains required.
+
 ## 1.97.7 — Restore engine-specific mode colours — 16 December 2026
 
 - Restore all 21 original Delay Mode colours for the surround top, bar and target Depth/Phase dials. The engine hue is no longer an editable theme swatch; mode changes, including preset recall and automation, repaint the mode-dependent surfaces.

@@ -69,7 +69,7 @@ struct TargetInfo
     const char* displayName;
 };
 
-inline constexpr std::array<TargetInfo, 69> targets
+inline constexpr std::array<TargetInfo, 73> targets
 {{
     { "timeL", "Left Time" },
     { "timeR", "Right Time" },
@@ -139,7 +139,11 @@ inline constexpr std::array<TargetInfo, 69> targets
     { "sequencerStart_b3", "S3 Start" },
     { "sequencerEnd_b3", "S3 End" },
     { "sequencerGateAttack", "Gate Att" },
-    { "sequencerGateRelease", "Gate Rel" }
+    { "sequencerGateRelease", "Gate Rel" },
+    { "cycleFadeIn", "Cycle Fade In" },
+    { "cycleFadeOut", "Cycle Fade Out" },
+    { "cycleOverlap", "Cycle Overlap" },
+    { "cyclePan", "Cycle Pan" }
 }};
 
 inline constexpr int sequencerAttackTargetChoice = 40;
@@ -161,6 +165,10 @@ inline constexpr int sequencerGateLongTargetChoice = 55;
 
 inline constexpr int sequencerGateAttackTargetChoice = 68;
 inline constexpr int sequencerGateReleaseTargetChoice = 69;
+inline constexpr int cycleFadeInTargetChoice = 70;
+inline constexpr int cycleFadeOutTargetChoice = 71;
+inline constexpr int cycleOverlapTargetChoice = 72;
+inline constexpr int cyclePanTargetChoice = 73;
 
 inline constexpr int bankControlChoice(int baseChoice, int bank) noexcept
 {

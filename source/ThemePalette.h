@@ -2,9 +2,12 @@
 #include <JuceHeader.h>
 #include <array>
 #include <cstdint>
+#include <optional>
+#include <charconv>
+#include <cmath>
 
 // The SV-Sampler component-palette engine, with Afterglow-specific semantic roles.
-// Keep these independent of APVTS, host state, the artwork blend and sound preset state.
+// Complete theme values, independent of APVTS, DAW project and sound preset state.
 namespace afterglowTheme
 {
 enum Role : std::size_t { background, panel, inset, border, text, value, track, knob,
@@ -60,6 +63,7 @@ inline constexpr int defaultModeDarkening = 25;
 struct Palette
 {
     std::array<std::uint32_t, count> colours {};
+    std::optional<double> themePercent; // Missing legacy positions use the 50% factory value.
     bool hideBar = false; // Visual theme preference, not a sound/DAW parameter.
     int modeBottomDarkening = defaultModeDarkening;
     std::uint32_t& operator[](std::size_t i) noexcept { return colours[i]; }
@@ -108,7 +112,7 @@ inline juce::Colour mapColour(const Palette& p, juce::Colour factory)
 }
 inline Role sequencerRole(int bank) noexcept
 { return static_cast<Role>(static_cast<std::size_t>(sequencer1) + static_cast<std::size_t>(juce::jlimit(0, 2, bank))); }
-// Instance-owned palette provider; no global mutable GUI state.
+// GUI-owned provider; the underlying theme is shared across Afterglow instances.
 struct PaletteProvider
 {
     virtual ~PaletteProvider() = default;
@@ -128,22 +132,29 @@ inline juce::Colour ink(juce::TreeViewItem& item, juce::Colour factory)
 { if (auto* view=item.getOwnerView()) return ink(*view,factory); return factory; }
 
 // Complete current XML on save; missing roles in older themes use factory colours.
-inline bool writeTheme(const juce::File& target,const Palette& palette)
+inline bool writeTheme(const juce::File& target,const Palette& palette,
+                       const juce::File* activeAssociation=nullptr)
 {
     if (target.getParentDirectory().createDirectory().failed()) return false;
     juce::XmlElement xml("ComponentTheme");
     for(std::size_t i=0;i<count;++i) xml.setAttribute(roles[i].key,juce::Colour(palette[i]).toString());
     xml.setAttribute("hideBar",palette.hideBar ? 1 : 0);
     xml.setAttribute("modeBottomDarkening",juce::jlimit(0,100,palette.modeBottomDarkening));
+    xml.setAttribute("themePercent", palette.themePercent.value_or(50.0));
+    // Named files remain independent; only the private snapshot stores its association.
+    if (activeAssociation != nullptr && *activeAssociation != juce::File{})
+        xml.setAttribute("associatedThemePath", activeAssociation->getFullPathName());
     const juce::TemporaryFile temp(target);
     return temp.getFile().replaceWithText(xml.toString()) && temp.overwriteTargetFileWithTemporary();
 }
-inline bool readTheme(const juce::File& source,Palette& result)
+inline bool readTheme(const juce::File& source,Palette& result,
+                      juce::File* activeAssociation=nullptr)
 {
     if(!source.existsAsFile() || source.getSize()>65536) return false;
     const auto xml=juce::XmlDocument::parse(source);
     if(!xml || !xml->hasTagName("ComponentTheme")) return false;
     auto next=factoryPalette();
+    next.themePercent=50.0; // A full load never inherits fields from another theme.
     bool found=false;
     for(std::size_t i=0;i<count;++i)
     {
@@ -167,6 +178,28 @@ inline bool readTheme(const juce::File& source,Palette& result)
         const auto percent=amount.getIntValue();
         if (percent<0 || percent>100) return false;
         next.modeBottomDarkening=percent;
+    }
+    if (xml->hasAttribute("themePercent"))
+    {
+        const auto text=xml->getStringAttribute("themePercent");
+        const auto* begin=text.toRawUTF8();
+        const auto* end=begin+text.getNumBytesAsUTF8();
+        double value=0.0;
+        const auto parsed=std::from_chars(begin,end,value);
+        if (parsed.ec!=std::errc{} || parsed.ptr!=end || !std::isfinite(value) || value<0.0 || value>100.0) return false;
+        next.themePercent=value;
+    }
+    if (activeAssociation != nullptr)
+    {
+        *activeAssociation=juce::File{};
+        const auto path=xml->getStringAttribute("associatedThemePath");
+        if (path.isNotEmpty() && juce::File::isAbsolutePath(path))
+        {
+            const juce::File candidate(path);
+            if (candidate.hasFileExtension(".xml") && candidate.existsAsFile()
+                && candidate != source && candidate != source.getSiblingFile("Theme.xml"))
+                *activeAssociation=candidate;
+        }
     }
     result=next; return true;
 }

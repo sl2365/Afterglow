@@ -1,6 +1,7 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 #include "InterfaceStateLogic.h"
+#include "PresetStateCompatibility.h"
 #include <charconv>
 
 #include <algorithm>
@@ -8,6 +9,9 @@
 #include <cmath>
 
 #if JUCE_WINDOWS
+ #ifndef NOMINMAX
+  #define NOMINMAX
+ #endif
  #include <windows.h>
 #endif
 
@@ -129,6 +133,10 @@ constexpr auto twinTapeAge2 = "twinTapeAge2";
 constexpr auto twinTapeShine2 = "twinTapeShine2";
 constexpr auto twinTapeGain1 = "twinTapeGain1";
 constexpr auto twinTapeGain2 = "twinTapeGain2";
+constexpr auto cycleFadeIn = "cycleFadeIn";
+constexpr auto cycleFadeOut = "cycleFadeOut";
+constexpr auto cycleOverlap = "cycleOverlap";
+constexpr auto cyclePan = "cyclePan";
 }
 
 namespace ModeIndex
@@ -154,6 +162,7 @@ constexpr int tapeII = 17;
 constexpr int colour = 18;
 constexpr int twinTape = 19;
 constexpr int grain = 20;
+constexpr int cycleReverse = 21;
 }
 
 namespace DelayStyleIndex
@@ -414,19 +423,11 @@ AfterglowAudioProcessor::AfterglowAudioProcessor()
     for (int bank = 0; bank < afterglow::sequencer::bankCount; ++bank)
         parameters.state.setProperty("waveform" + juce::String(bank + 1),
                                      static_cast<int>(afterglow::sequencer::Waveform::sine), nullptr);
-    setSavedParameterState(parameters.copyState());
+    factoryParameterState = parameters.copyState();
+    setSavedParameterState(factoryParameterState);
     getSettingsDirectory().createDirectory();
-    themeSettings = getSettingsDirectory();
-    if (themeSettings.createDirectory().failed()
-        || ! themeSettings.hasWriteAccess())
-        themeSettings = juce::File::getSpecialLocation(
-            juce::File::userApplicationDataDirectory)
-            .getChildFile("Dead Channel Audio")
-            .getChildFile(juce::String(JucePlugin_Name) + "_Data")
-            .getChildFile("Settings");
-    themeSettings.createDirectory();
-    afterglowTheme::readTheme(
-        themeSettings.getChildFile("Theme.xml"), componentColours);
+    // Initialise once; a new processor must never reload defaults into the active theme.
+    (void) sharedTheme();
     getPresetsDirectory().createDirectory();
     installInitPreset();
     getSequencesDirectory().createDirectory();
@@ -441,6 +442,20 @@ AfterglowAudioProcessor::~AfterglowAudioProcessor()
     midiCaptureEnabled.store(false, std::memory_order_release);
     stopTimer();
     cancelPendingUpdate();
+}
+
+afterglowTheme::SharedThemeStore& AfterglowAudioProcessor::sharedTheme()
+{
+    static afterglowTheme::SharedThemeStore theme([] {
+        auto directory = getSettingsDirectory();
+        if (directory.createDirectory().failed() || !directory.hasWriteAccess())
+            directory = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
+                .getChildFile("Dead Channel Audio").getChildFile(juce::String(JucePlugin_Name) + "_Data")
+                .getChildFile("Settings");
+        directory.createDirectory();
+        return directory;
+    }());
+    return theme;
 }
 
 void AfterglowAudioProcessor::handleAsyncUpdate()
@@ -856,7 +871,7 @@ void AfterglowAudioProcessor::installInitPreset()
     const auto file = folder.getChildFile("INIT.agpreset");
     if (file.exists()) return; // Never overwrite a user-edited INIT.
 
-    auto state = parameters.copyState();
+    auto state = factoryParameterState.createCopy();
     state.setProperty("schemaVersion", stateSchemaVersion, nullptr);
     state.removeProperty("currentPresetPath", nullptr);
     state.removeProperty("editorZoomPercent", nullptr);
@@ -877,209 +892,79 @@ void AfterglowAudioProcessor::installInitPreset()
     }
 }
 
-bool AfterglowAudioProcessor::migrateStateToCurrentSchema(
-    juce::ValueTree& state)
+juce::Result AfterglowAudioProcessor::completeCompatibleState(juce::ValueTree& state, bool hostState)
 {
-    const int sourceSchema = static_cast<int>(
-        state.getProperty("schemaVersion", 0));
-    if (sourceSchema < 32 || sourceSchema > stateSchemaVersion)
-        return false;
-
-    // A missing waveform selection always defaults to Sine in each bank,
-    // including current-schema presets and DAW states. Retain explicit
-    // selections (including USER's -1) and never infer them from the steps.
-    constexpr int sineIndex = static_cast<int>(afterglow::sequencer::Waveform::sine);
-    for (int bank = 0; bank < afterglow::sequencer::bankCount; ++bank)
+    using namespace afterglow::sequencer;
+    // Keep the original schema and presence information for the two released
+    // Afterglow-specific choice migrations. The shared helper validates and
+    // completes the entire tree before any live state is changed.
+    double sourceVersion = 0;
+    dca::presetState::number(state.getProperty("schemaVersion"), sourceVersion);
+    bool hasDelayStyle = false;
+    for (int i = 0; i < state.getNumChildren(); ++i)
     {
-        const auto key = "waveform" + juce::String(bank + 1);
-        if (! state.hasProperty(key))
-            state.setProperty(key, sineIndex, nullptr);
+        const auto child = state.getChild(i);
+        if (child.hasType("PARAM") && child.getProperty("id").toString() == ParameterIds::delayStyle
+            && child.hasProperty("value") && child.getProperty("value").toString().trim().isNotEmpty())
+            hasDelayStyle = true;
     }
 
-    if (sourceSchema == stateSchemaVersion)
-        return validateSequencerTargetState(state);
-
-    const auto addParameterIfMissing = [&state] (const char* id, float value)
-    {
-        for (int childIndex = 0; childIndex < state.getNumChildren();
-             ++childIndex)
+    const auto result = dca::presetState::complete(state, factoryParameterState, parameters,
+        stateSchemaVersion, bankCount, targetSlotCount, static_cast<int>(Waveform::sine),
+        [](int schema)
         {
-            if (state.getChild(childIndex).getProperty("id").toString() == id)
-                return;
-        }
+            // Released Afterglow catalogues grew by appending choices.
+            // 32–34 predate the sequencer; bank-one choices 1–39 came in 35,
+            // four self-targets were appended before 38, START/END by 38,
+            // eight Twin Tape choices in 39, and Gate SHORT/LONG in 42.
+            // 44 introduced the three banks and the Gate envelope targets.
+            if (schema >= 32 && schema <= 34) return 0;
+            if (schema >= 35 && schema <= 37) return 43;
+            if (schema == 38) return 45;
+            if (schema >= 39 && schema <= 41) return 53;
+            if (schema == 42 || schema == 43) return 55;
+            if (schema == 44 || schema == 45) return 69;
+            if (schema == stateSchemaVersion) return static_cast<int>(targets.size());
+            return -1; // Unverified pre-release / schema-less target catalogue.
+        },
+        isTargetAssignmentId, targetParameterId, juce::Identifier("editorZoomPercent"), hostState);
+    if (result.failed()) return result;
 
-        juce::ValueTree parameter("PARAM");
-        parameter.setProperty("id", id, nullptr);
-        parameter.setProperty("value", value, nullptr);
-        state.addChild(parameter, -1, nullptr);
-    };
-
-    const auto parameterValue = [&state] (const char* id, float fallback)
+    const auto field = [&state](const char* id)
     {
-        for (int childIndex = 0; childIndex < state.getNumChildren();
-             ++childIndex)
-        {
-            const auto child = state.getChild(childIndex);
-            if (child.getProperty("id").toString() == id)
-                return static_cast<float>(child.getProperty("value", fallback));
-        }
-
-        return fallback;
-    };
-
-    if (sourceSchema == 32)
-    {
-        // Schema 33 added only the two independent Ghost controls.  A 14 Hz
-        // left/right separation exactly retains schema 32's fixed +/-7 Hz sound.
-        addParameterIfMissing(ParameterIds::ghostShift, defaultGhostShiftHz);
-        addParameterIfMissing(ParameterIds::ghostDetune, defaultGhostDetuneHz);
-    }
-
-    // Schema 34 records the source delay topology independently of its
-    // materialised timing controls.  Existing public states can distinguish
-    // every established page except Ratio, which previously had no stored
-    // identity and therefore remains ordinary Dual timing until reconverted.
-    int inferredStyle = DelayStyleIndex::dual;
-    if (parameterValue(ParameterIds::multiTap, 0.0f) >= 0.5f)
-        inferredStyle = DelayStyleIndex::quad;
-    else if (parameterValue(ParameterIds::pingPong, 0.0f) >= 0.5f)
-        inferredStyle = DelayStyleIndex::pingPong;
-    else if (parameterValue(ParameterIds::link, 0.0f) >= 0.5f)
-        inferredStyle = DelayStyleIndex::single;
-    addParameterIfMissing(ParameterIds::delayStyle,
-                          static_cast<float>(inferredStyle));
-
-    // Schema 35 adds the sequencer. Earlier public presets must always open
-    // with the factory Sine sequence and no assigned targets, irrespective of
-    // the sequencer state that happened to be active before the preset was loaded.
-    if (sourceSchema < 35)
-    {
-        addParameterIfMissing("sequencerEnabled", 1.0f);
-        addParameterIfMissing("sequencerHostSync", 1.0f);
-        addParameterIfMissing("sequencerRate", 6.0f);
-        addParameterIfMissing("sequencerStart", 1.0f);
-        addParameterIfMissing("sequencerEnd",
-                              static_cast<float>(afterglow::sequencer::stepCount));
-        addParameterIfMissing("sequencerRangeLink", 0.0f);
-        addParameterIfMissing("sequencerDirection", 0.0f);
-        addParameterIfMissing("sequencerBipolar", 0.0f);
-        addParameterIfMissing("sequencerAttack", 0.0f);
-        addParameterIfMissing("sequencerRelease", 0.0f);
-        addParameterIfMissing("sequencerPeak", 0.0f);
-        addParameterIfMissing("sequencerMove", 0.0f);
-
-        const auto defaultSteps = afterglow::sequencer::makeWaveform(afterglow::sequencer::Waveform::sine, false);
-        for (int step = 0; step < afterglow::sequencer::stepCount; ++step)
-            addParameterIfMissing(
-                afterglow::sequencer::stepParameterId(step).toRawUTF8(),
-                defaultSteps[static_cast<size_t>(step)]);
-
-        for (int slot = 0; slot < afterglow::sequencer::targetSlotCount; ++slot)
-        {
-            addParameterIfMissing(
-                afterglow::sequencer::targetParameterId(slot).toRawUTF8(), 0.0f);
-            addParameterIfMissing(
-                afterglow::sequencer::targetEnabledParameterId(slot).toRawUTF8(),
-                1.0f);
-        }
-    }
-    if (sourceSchema < 36)
-    {
-        for (int child = state.getNumChildren() - 1; child >= 0; --child)
-        {
-            const auto id = state.getChild(child).getProperty("id").toString();
-            if (id.startsWith("seqDivision") || id.startsWith("seqSub"))
-                state.removeChild(child, nullptr);
-        }
-    }
-    if (sourceSchema < 37)
-    {
-        addParameterIfMissing(ParameterIds::echoOffset, 0.0f);
-        addParameterIfMissing("sequencerHue", 0.5f);
-        addParameterIfMissing("sequencerSaturation", 0.5f);
-        addParameterIfMissing("sequencerLuminance", 0.5f);
-    }
-    if (sourceSchema < 39)
-    {
-        // Twin Tape was appended after every released mode.  Earlier states
-        // receive neutral independent heads without changing any established
-        // mode index or parameter value.
-        addParameterIfMissing(ParameterIds::twinTapeSpeed1, 4.0f);
-        addParameterIfMissing(ParameterIds::twinTapeSpeed2, 4.0f);
-        addParameterIfMissing(ParameterIds::twinTapeAge1, 20.0f);
-        addParameterIfMissing(ParameterIds::twinTapeShine1, 100.0f);
-        addParameterIfMissing(ParameterIds::twinTapeAge2, 20.0f);
-        addParameterIfMissing(ParameterIds::twinTapeShine2, 100.0f);
-        addParameterIfMissing(ParameterIds::twinTapeGain1, 0.0f);
-        addParameterIfMissing(ParameterIds::twinTapeGain2, 0.0f);
-    }
-    if (sourceSchema < 40)
-    {
-        // Per-target Depth was appended after every established parameter.
-        // Full depth exactly retains the sound of all earlier presets.
-        for (int slot = 0; slot < afterglow::sequencer::targetSlotCount;
-             ++slot)
-            addParameterIfMissing(
-                afterglow::sequencer::targetDepthParameterId(slot).toRawUTF8(),
-                1.0f);
-    }
-    if (sourceSchema < 41)
-    {
-        // The existing Bipolar Boolean remains untouched so released host
-        // automation keeps its exact meaning.  This appended flag selects
-        // the new downward direction only while Bipolar is off.
-        addParameterIfMissing("sequencerUnipolarNegative", 0.0f);
-    }
-    if (sourceSchema < 42)
-    {
-        // Gate defaults to Rest on every step, which is a continuous 100%
-        // input path and therefore preserves every established preset.
-        addParameterIfMissing("sequencerGateShortLength", 0.50f);
-        addParameterIfMissing("sequencerGateLongLength", 0.90f);
-        for (int step = 0; step < afterglow::sequencer::stepCount; ++step)
-            addParameterIfMissing(
-                afterglow::sequencer::gateStepParameterId(step).toRawUTF8(),
-                static_cast<float>(afterglow::sequencer::GateStepMode::rest));
-    }
-    if (sourceSchema < 43)
-    {
-        // Existing Gate patterns keep their established input-gating sound.
-        addParameterIfMissing("sequencerGateMode", 0.0f);
-    }
-    if (sourceSchema < 44)
-    {
-        // Only released Afterglow state needs migration. Existing bank-one
-        // choices and values keep their IDs; append new parameters at Init.
-        for (int i = state.getNumChildren(); --i >= 0;)
-        {
-            const auto id = state.getChild(i).getProperty("id").toString();
-            if (id == "sequencerHue" || id == "sequencerSaturation" || id == "sequencerLuminance")
-                state.removeChild(i, nullptr);
-        }
-        state.removeProperty("colourLockSuppressed", nullptr);
-        for (auto* base : getParameters())
-            if (auto* parameter = dynamic_cast<juce::RangedAudioParameter*>(base))
-            {
-                const auto id = parameter->getParameterID();
-                if (afterglow::sequencer::bankForId(id) != 0
-                    || id.endsWith("_phase") || id == "sequencerMasterEnabled"
-                    || id == "sequencerGateAttack" || id == "sequencerGateRelease")
-                    addParameterIfMissing(id.toRawUTF8(), parameter->convertFrom0to1(parameter->getDefaultValue()));
-            }
-    }
-    // The failed 1.97.0 source used schema 44 with Output at choice 2.
-    // Preserve that version's Output if such a state exists, while schema
-    // 43 and earlier retain the original Feedback choice 2 unchanged.
-    if (sourceSchema == 44)
         for (int i = 0; i < state.getNumChildren(); ++i)
         {
-            auto child = state.getChild(i);
-            if (child.getProperty("id").toString() == "sequencerGateMode"
-                && static_cast<float>(child.getProperty("value", 0.0f)) == 2.0f)
-                child.setProperty("value", static_cast<float>(afterglow::sequencer::GateRoutingMode::output), nullptr);
+            const auto child = state.getChild(i);
+            if (child.hasType("PARAM") && child.getProperty("id").toString() == id)
+                return child;
         }
-    state.setProperty("schemaVersion", stateSchemaVersion, nullptr);
-    return validateSequencerTargetState(state);
+        return juce::ValueTree{};
+    };
+    // The separately stored Style choice was introduced in schema 34.
+    // Preserve the actual topology of released 32/33 presets from the
+    // original routing flags, rather than silently changing their sound.
+    if ((sourceVersion == 32 || sourceVersion == 33) && !hasDelayStyle)
+    {
+        int style = DelayStyleIndex::dual;
+        if (static_cast<float>(field(ParameterIds::multiTap).getProperty("value")) >= 0.5f)
+            style = DelayStyleIndex::quad;
+        else if (static_cast<float>(field(ParameterIds::pingPong).getProperty("value")) >= 0.5f)
+            style = DelayStyleIndex::pingPong;
+        else if (static_cast<float>(field(ParameterIds::link).getProperty("value")) >= 0.5f)
+            style = DelayStyleIndex::single;
+        field(ParameterIds::delayStyle).setProperty("value", style, nullptr);
+    }
+
+    // Schema 44 alone used Output at 2; all earlier released presets
+    // (and current 45) use Feedback at 2. Keep the original migration.
+    if (sourceVersion == 44)
+    {
+        auto gate = field("sequencerGateMode");
+        if (static_cast<float>(gate.getProperty("value")) == 2.0f)
+            gate.setProperty("value", static_cast<int>(GateRoutingMode::output), nullptr);
+    }
+
+    return juce::Result::ok();
 }
 
 juce::Result AfterglowAudioProcessor::savePresetToFile(
@@ -1099,9 +984,16 @@ juce::Result AfterglowAudioProcessor::savePresetToFile(
         && parentDirectory.createDirectory().failed())
         return juce::Result::fail("The preset folder could not be created.");
 
+    const juce::ScopedLock lock(midiStateLock);
     auto state = parameters.copyState();
+    if (!validateSequencerTargetState(state))
+        return juce::Result::fail("Invalid sequencer targets: each parameter may be assigned only once.");
     state.setProperty("schemaVersion", stateSchemaVersion, nullptr);
     state.removeProperty("currentPresetPath", nullptr);
+    state.removeProperty("editorZoomPercent", nullptr);
+    state.removeProperty("hideBar", nullptr);
+    state.removeProperty("themePercent", nullptr);
+    state.removeProperty("modeBottomDarkening", nullptr);
     const auto xml = state.createXml();
     if (xml == nullptr)
         return juce::Result::fail("The current plugin state could not be encoded.");
@@ -1136,14 +1028,18 @@ juce::Result AfterglowAudioProcessor::loadPresetFromFile(
         return juce::Result::fail("This is not an Afterglow preset.");
 
     auto restored = juce::ValueTree::fromXml(*xml);
-    if (! migrateStateToCurrentSchema(restored))
-        return juce::Result::fail(
-            "This preset was not created by the current Afterglow version.");
+    if (const auto completed = completeCompatibleState(restored, false); completed.failed())
+        return completed;
+    if (!validateSequencerTargetState(restored))
+        return juce::Result::fail("Invalid sequencer targets: each parameter may be assigned only once.");
 
     const juce::ScopedLock lock(midiStateLock);
     restored.removeProperty("currentPresetPath", nullptr);
     restored.removeProperty("editorZoomPercent", nullptr);
     restored.removeProperty("colourLockSuppressed", nullptr);
+    restored.removeProperty("hideBar", nullptr);
+    restored.removeProperty("themePercent", nullptr);
+    restored.removeProperty("modeBottomDarkening", nullptr);
     // A sound preset must never import or erase the instance MIDI map.
     for (int i = restored.getNumChildren(); --i >= 0;)
         if (restored.getChild(i).hasType("MidiLearnMappings"))
@@ -1381,7 +1277,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout AfterglowAudioProcessor::cre
         freezeBufferRange, afterglow::freeze::freezeBufferMax,
         juce::AudioParameterFloatAttributes().withLabel("ms")));
     layout.push_back(std::make_unique<APB>(juce::ParameterID(ParameterIds::freezeSync, 1), "Freeze Sync", false));
-    layout.push_back(std::make_unique<APC>(juce::ParameterID(ParameterIds::mode, 1), "Mode", juce::StringArray{ "Digital", "Tape I", "Brigade", "HiFi", "Ghost", "Pitch", "Pitch Rev", "LoFi", "Crystal", "Phaser", "Pitch Lush", "Chromatic", "Analogue", "Chaotic", "Pure Reverse", "Chaotic Rev", "Forward Rev", "Tape II", "Colour", "Twin Tape", "Grain" }, 0));
+    layout.push_back(std::make_unique<APC>(juce::ParameterID(ParameterIds::mode, 1), "Mode", juce::StringArray{ "Digital", "Tape I", "Brigade", "HiFi", "Ghost", "Pitch", "Pitch Rev", "LoFi", "Crystal", "Phaser", "Pitch Lush", "Chromatic", "Analogue", "Chaotic", "Pure Reverse", "Chaotic Rev", "Forward Rev", "Tape II", "Colour", "Twin Tape", "Grain", "Cycle Reverse" }, 0));
     layout.push_back(std::make_unique<APC>(juce::ParameterID(ParameterIds::distortionType, 1), "Distortion Type", juce::StringArray{ "Soft Clip", "Saturation", "Tube", "Rectify", "Crackle", "Lightning", "Amp", "Bumpy", "Asym", "Razor", "Pixelated", "Comb", "Stressed", "Samurai", "Fresh", "Hard Clip", "Fuzz" }, 0));
     layout.push_back(std::make_unique<APF>(juce::ParameterID(ParameterIds::drive, 1), "Distortion Amount", juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 0.0f, percentageAttributes));
     layout.push_back(std::make_unique<APF>(juce::ParameterID(ParameterIds::age, 1), "Age", juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 30.0f, percentageAttributes));
@@ -1597,6 +1493,12 @@ juce::AudioProcessorValueTreeState::ParameterLayout AfterglowAudioProcessor::cre
             juce::String(id) == "sequencerGateAttack" ? "Gate Attack" : "Gate Release",
             juce::NormalisableRange<float>(1.0f, 100.0f, 0.1f), 2.0f, gateTimeAttributes));
 
+    // Append the new parameters so previously released parameter order is retained.
+    layout.push_back(std::make_unique<APF>(juce::ParameterID(ParameterIds::cycleFadeIn, 1), "Cycle Fade In", juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 5.0f, percentageAttributes));
+    layout.push_back(std::make_unique<APF>(juce::ParameterID(ParameterIds::cycleFadeOut, 1), "Cycle Fade Out", juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 5.0f, percentageAttributes));
+    layout.push_back(std::make_unique<APF>(juce::ParameterID(ParameterIds::cycleOverlap, 1), "Cycle Overlap", juce::NormalisableRange<float>(0.0f, 50.0f, 0.1f), 10.0f, percentageAttributes));
+    layout.push_back(std::make_unique<APF>(juce::ParameterID(ParameterIds::cyclePan, 1), "Cycle Pan", juce::NormalisableRange<float>(-100.0f, 100.0f, 0.1f), 0.0f, percentageAttributes));
+
     return { layout.begin(), layout.end() };
 }
 
@@ -1670,6 +1572,10 @@ void AfterglowAudioProcessor::bindParameterPointers()
     raw.twinTapeShine2 = bind(ParameterIds::twinTapeShine2);
     raw.twinTapeGain1 = bind(ParameterIds::twinTapeGain1);
     raw.twinTapeGain2 = bind(ParameterIds::twinTapeGain2);
+    raw.cycleFadeIn = bind(ParameterIds::cycleFadeIn);
+    raw.cycleFadeOut = bind(ParameterIds::cycleFadeOut);
+    raw.cycleOverlap = bind(ParameterIds::cycleOverlap);
+    raw.cyclePan = bind(ParameterIds::cyclePan);
     masterSequencerEnabled = bind("sequencerMasterEnabled");
     for (int bank = 0; bank < afterglow::sequencer::bankCount; ++bank)
     {
@@ -2497,6 +2403,9 @@ void AfterglowAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlo
     fuzzToneCoefficient = onePoleCoefficient(5200.0f, currentSampleRate);
     const auto delayBufferLength = static_cast<int>(std::ceil(currentSampleRate * maximumDelaySeconds)) + 8;
     delayBuffer.setSize(delayChannelCount, delayBufferLength, false, true, false);
+    cycleHistory.prepare(delayBufferLength - 4);
+    resetCycleReverseState();
+    cycleTransport.reset();
     delayBuffer.clear();
     writePosition = 0;
 
@@ -2607,6 +2516,7 @@ void AfterglowAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlo
     colourModeBlend.reset(currentSampleRate, smoothingSeconds);
     twinTapeModeBlend.reset(currentSampleRate, smoothingSeconds);
     grainModeBlend.reset(currentSampleRate, smoothingSeconds);
+    cycleModeBlend.reset(currentSampleRate, smoothingSeconds);
     digitalModeBlend.setCurrentAndTargetValue(selectedMode == 0 ? 1.0f : 0.0f);
     tapeModeBlend.setCurrentAndTargetValue(selectedMode == 1 ? 1.0f : 0.0f);
     bbdModeBlend.setCurrentAndTargetValue(selectedMode == 2 ? 1.0f : 0.0f);
@@ -2631,6 +2541,8 @@ void AfterglowAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlo
     grainModeBlend.setCurrentAndTargetValue(
         selectedMode == ModeIndex::grain ? 1.0f : 0.0f);
 
+    cycleModeBlend.setCurrentAndTargetValue(selectedMode == ModeIndex::cycleReverse ? 1.0f : 0.0f);
+    initialiseSmoother(cyclePanValue, load(raw.cyclePan) * 0.01f);
     initialiseSmoother(feedbackValue, feedbackGainForPercentage(load(raw.feedback)));
     initialiseSmoother(echoOffsetValue, juce::jlimit(
         0.0f, 1.0f, load(raw.echoOffset) * 0.01f));
@@ -2896,6 +2808,9 @@ void AfterglowAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlo
 void AfterglowAudioProcessor::releaseResources()
 {
     delayBuffer.setSize(0, 0);
+    cycleHistory.release();
+    resetCycleReverseState();
+    cycleTransport.reset();
     for (auto& stageBuffer : diffusionStageBuffer)
         stageBuffer.setSize(0, 0);
     wetFreeze.reset();
@@ -2967,7 +2882,9 @@ double AfterglowAudioProcessor::getTailLengthSeconds() const
     if (feedback >= 0.999f)
         return 1200.0;
 
-    double feedbackTail = longestDelay;
+    // A captured cycle can be heard at up to 3x its nominal period
+    // when its overlap reads into the previous cycle.
+    double feedbackTail = longestDelay * (juce::roundToInt(load(raw.mode)) == ModeIndex::cycleReverse ? 3.0 : 1.0);
     if (feedback > 0.0001f)
     {
         const auto repeatsToMinus60Db = std::log(0.001)
@@ -3213,8 +3130,18 @@ void AfterglowAudioProcessor::resetTwinTapeState() noexcept
     twinTapeAgeModulation[1][1].noiseState = 0xa54ff53au;
 }
 
+void AfterglowAudioProcessor::resetCycleReverseState() noexcept
+{
+    cycleHistory.reset();
+    for (auto& voice : cycleStereoVoices) voice.reset();
+    for (auto& voice : cycleTapVoices) voice.reset();
+    cycleTapRunning = false;
+}
+
 void AfterglowAudioProcessor::resetProcessingState() noexcept
 {
+    resetCycleReverseState();
+    cycleTransport.reset();
     // Presets describe parameters, not the audio that happened to be in the
     // previous preset's feedback network.  Clear every recirculating and
     // stateful path together on the audio thread so loading a preset cannot
@@ -3863,6 +3790,41 @@ void AfterglowAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
     if (pendingProcessingReset.exchange(false, std::memory_order_acq_rel))
         resetProcessingState();
 
+    const int blockSelectedMode = juce::jlimit(0, delayModeCount - 1, juce::roundToInt(load(raw.mode)));
+    const bool cycleSelected = blockSelectedMode == ModeIndex::cycleReverse;
+    if (cycleSelected)
+    {
+        if (auto* playhead = getPlayHead())
+        {
+            if (const auto position = playhead->getPosition())
+            {
+                const auto sample = position->getTimeInSamples();
+                const auto ppq = position->getPpqPosition();
+                const auto tempo = position->getBpm();
+                const double transportBpm = tempo && std::isfinite(*tempo) && *tempo > 0.0 ? *tempo : 120.0;
+                if (cycleTransport.update(position->getIsPlaying(),
+                        sample ? std::optional<std::int64_t>(*sample) : std::nullopt,
+                        ppq ? std::optional<double>(*ppq) : std::nullopt,
+                        sampleCount, currentSampleRate, transportBpm))
+                {
+                    resetCycleReverseState();
+                    lowpassState.fill(0.0f);
+                    highpassState.fill(0.0f);
+                    highpassInput.fill(0.0f);
+                    multiTapLowpassState.fill(0.0f);
+                    multiTapLowpassState2.fill(0.0f);
+                    multiTapHighpassState.fill(0.0f);
+                    multiTapHighpassInput.fill(0.0f);
+                    for (auto& stage : diffusionStageBuffer) stage.clear();
+                    diffusionWritePosition.fill(0);
+                }
+            }
+            else cycleTransport.reset();
+        }
+        else cycleTransport.reset();
+    }
+    else cycleTransport.reset();
+
     using namespace afterglow::sequencer;
     const bool masterEnabled = load(masterSequencerEnabled) >= 0.5f;
     const int gateMode = juce::jlimit(
@@ -4140,8 +4102,7 @@ void AfterglowAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
         juce::jlimit(1.0f, maximumDelaySamples,
                      rightMs * static_cast<float>(currentSampleRate / 1000.0))
     };
-    const int selectedMode = juce::jlimit(0, delayModeCount - 1,
-        static_cast<int>(std::lround(load(raw.mode))));
+    const int selectedMode = blockSelectedMode;
     const int selectedDelayStyle = juce::jlimit(
         DelayStyleIndex::single, DelayStyleIndex::quad,
         static_cast<int>(std::lround(load(raw.delayStyle))));
@@ -4177,6 +4138,13 @@ void AfterglowAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
         multiTapEnabledValue[tap].setTargetValue(
             load(raw.tapEnabled[tap]) > 0.5f ? 1.0f : 0.0f);
     }
+    const afterglow::cycleReverse::Shape cycleShape {
+        juce::jlimit(0.0f, 1.0f, sequenced(cycleFadeInTargetChoice, raw.cycleFadeIn) * 0.01f),
+        juce::jlimit(0.0f, 1.0f, sequenced(cycleFadeOutTargetChoice, raw.cycleFadeOut) * 0.01f),
+        juce::jlimit(0.0f, 0.5f, sequenced(cycleOverlapTargetChoice, raw.cycleOverlap) * 0.01f),
+        juce::jmax(1, juce::roundToInt(currentSampleRate * 0.001))
+    };
+    cyclePanValue.setTargetValue(juce::jlimit(-1.0f, 1.0f, sequenced(cyclePanTargetChoice, raw.cyclePan) * 0.01f));
     const bool multiTapTarget = load(raw.multiTap) > 0.5f
                              && selectedMode != ModeIndex::twinTape;
     for (size_t tap = 0; tap < multiTapCount; ++tap)
@@ -4516,6 +4484,10 @@ void AfterglowAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
         {
             resetTwinTapeState();
         }
+        else if (selectedMode == ModeIndex::cycleReverse)
+        {
+            resetCycleReverseState();
+        }
         else if (selectedMode == ModeIndex::grain)
         {
             grainPhase = { 0.0f, 0.25f };
@@ -4582,6 +4554,7 @@ void AfterglowAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
         selectedMode == ModeIndex::twinTape ? 1.0f : 0.0f);
     grainModeBlend.setTargetValue(
         selectedMode == ModeIndex::grain ? 1.0f : 0.0f);
+    cycleModeBlend.setTargetValue(selectedMode == ModeIndex::cycleReverse ? 1.0f : 0.0f);
 
     const float averageTapDelayMs = [&targetTapDelay, this]
     {
@@ -4844,6 +4817,8 @@ void AfterglowAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
         const float colourAmount = colourModeBlend.getNextValue();
         const float twinTapeAmount = twinTapeModeBlend.getNextValue();
         const float grainAmount = grainModeBlend.getNextValue();
+        const float cycleAmount = cycleModeBlend.getNextValue();
+        const float cyclePan = cyclePanValue.getNextValue();
         const float pitchRatioLeft = pitchRatioL.getNextValue();
         const float pitchRatioRight = pitchRatioR.getNextValue();
         const float detuneRatioLeft = detuneRatioL.getNextValue();
@@ -4855,6 +4830,7 @@ void AfterglowAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
         const bool converterActive = digitalAmount > 0.0001f
                                   || pitchAmount > 0.0001f
                                   || grainAmount > 0.0001f
+                                  || cycleAmount > 0.0001f
                                   || reversePitchAmount > 0.0001f;
         const float converterLevels = converterActive
             ? (ageIsSmoothing ? floatingConverterLevels(ageForSample)
@@ -5105,6 +5081,16 @@ void AfterglowAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
         std::array<float, delayChannelCount> ghostWet {};
         std::array<float, delayChannelCount> pitchWet {};
         std::array<float, delayChannelCount> grainWet {};
+        std::array<float, delayChannelCount> cycleWet {};
+        if (cycleAmount > 0.0001f)
+        {
+            for (size_t channel = 0; channel < cycleStereoVoices.size(); ++channel)
+            {
+                const auto reversed = cycleStereoVoices[channel].render(
+                    cycleHistory, targetDelay[channel], cycleShape, userModulation);
+                cycleWet[channel] = quantiseFloatingConverter(reversed[channel], converterLevels);
+            }
+        }
         std::array<float, delayChannelCount> reversePitchWet {};
         std::array<float, delayChannelCount> lofiWet {};
         std::array<float, delayChannelCount> crystalWet {};
@@ -5873,6 +5859,10 @@ void AfterglowAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
 
         std::array<float, delayChannelCount> multiTapWet {};
         std::array<float, delayChannelCount> multiTapRepeatWet {};
+        const bool cycleQuadNow = selectedMode == ModeIndex::cycleReverse && multiTapAmount > 0.0001f;
+        if (!cycleQuadNow && cycleTapRunning)
+            for (auto& voice : cycleTapVoices) voice.reset();
+        cycleTapRunning = cycleQuadNow;
         if (multiTapAmount > 0.0001f)
         {
             const float tapNormalisation = 1.0f
@@ -6029,7 +6019,13 @@ void AfterglowAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
                 }
 
                 float tapSample = 0.0f;
-                if (selectedMode == ModeIndex::ghost)
+                if (selectedMode == ModeIndex::cycleReverse)
+                {
+                    const auto reversed = cycleTapVoices[tap].render(
+                        cycleHistory, targetTapDelay[tap], cycleShape, tapModulation);
+                    tapSample = quantiseFloatingConverter(0.5f * (reversed[0] + reversed[1]), converterLevels);
+                }
+                else if (selectedMode == ModeIndex::ghost)
                 {
                     const float left = processGhostFrequencyShift(
                         readDelaySample(
@@ -6386,6 +6382,7 @@ void AfterglowAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
                            + ghostWet[index] * ghostAmount
                            + pitchWet[index] * pitchAmount
                            + grainWet[index] * grainAmount
+                           + cycleWet[index] * cycleAmount
                            + reversePitchWet[index] * reversePitchAmount
                            + lofiWet[index] * lofiAmount
                            + phaserWet[index] * phaserAmount
@@ -6721,7 +6718,8 @@ void AfterglowAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
                                    + tapeIIReturn * tapeIIAmount
                                    + colourReturn * colourAmount
                                    + twinTapeReturn * twinTapeAmount
-                                   + grainReturn * grainAmount;
+                                   + grainReturn * grainAmount
+                                   + (cycleAmount > 0.0001f ? applyFeedbackSaturation(loopInput, 8.0f) * cycleAmount : 0.0f);
             feedbackReturn[index] = applyRegenerativeFeedbackColour(
                 modeReturn, normalFeedback);
             // The original Feedback Gate insertion point, with the same
@@ -6735,6 +6733,8 @@ void AfterglowAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
         };
         delayBuffer.setSample(0, writePosition, sanitiseSample(next[0], 16.0f));
         delayBuffer.setSample(1, writePosition, sanitiseSample(next[1], 16.0f));
+        if (cycleAmount > 0.0001f)
+            cycleHistory.push({ sanitiseSample(next[0], 16.0f), sanitiseSample(next[1], 16.0f) });
 
         const float finalSpread = spread
             + twinTapeAmount * (1.0f - spread);
@@ -6756,6 +6756,13 @@ void AfterglowAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
             spatialWet[0] * feedbackOutputGain * duckGain,
             spatialWet[1] * feedbackOutputGain * duckGain
         };
+        // The Cycle Pan is a wet stereo balance, outside the feedback loop.
+        // Skip it in mono and leave the other delay engines unchanged.
+        if (activeChannelCount > 1 && cycleAmount > 0.0001f)
+        {
+            audibleWet[0] *= 1.0f - cycleAmount * juce::jmax(0.0f, cyclePan);
+            audibleWet[1] *= 1.0f + cycleAmount * juce::jmin(0.0f, cyclePan);
+        }
         applyOutputSafety(audibleWet[0], audibleWet[1]);
         if (freezeDuration.process(wetFreeze, audibleWet[0], audibleWet[1]))
         {
@@ -6793,6 +6800,11 @@ void AfterglowAudioProcessor::processBlockBypassed(
 {
     wetFreeze.reset();
     freezeDuration.reset();
+    if (cycleHistory.count() > 0)
+    {
+        resetCycleReverseState();
+        cycleTransport.reset();
+    }
     lastProcessBlockMs.store(
         juce::Time::getMillisecondCounter(), std::memory_order_relaxed);
     lastCallbackWasBypassed.store(true, std::memory_order_relaxed);
@@ -6826,6 +6838,9 @@ void AfterglowAudioProcessor::getStateInformation(juce::MemoryBlock& destination
     const juce::ScopedLock lock(midiStateLock);
     auto state = parameters.copyState();
     state.setProperty("editorZoomPercent", getEditorZoomPercent(), nullptr);
+    state.removeProperty("hideBar", nullptr);
+    state.removeProperty("themePercent", nullptr);
+    state.removeProperty("modeBottomDarkening", nullptr);
     state.setProperty("schemaVersion", stateSchemaVersion, nullptr);
     writeMidiMappingsToState(state);
     if (auto xml = state.createXml())
@@ -6839,8 +6854,9 @@ void AfterglowAudioProcessor::setStateInformation(const void* data, int size)
         return;
 
     auto restored = juce::ValueTree::fromXml(*xml);
-    if (! migrateStateToCurrentSchema(restored))
+    if (completeCompatibleState(restored, true).failed())
         return;
+    if (!validateSequencerTargetState(restored)) return;
 
     const juce::ScopedLock lock(midiStateLock);
     restoreMidiMappingsFromState(restored);
@@ -6849,6 +6865,9 @@ void AfterglowAudioProcessor::setStateInformation(const void* data, int size)
             restored.getProperty("editorZoomPercent")));
     restored.removeProperty("editorZoomPercent", nullptr);
     restored.removeProperty("colourLockSuppressed", nullptr);
+    restored.removeProperty("hideBar", nullptr);
+    restored.removeProperty("themePercent", nullptr);
+    restored.removeProperty("modeBottomDarkening", nullptr);
 
     auto savedState = restored.createCopy();
     const auto presetPath = restored.getProperty(
@@ -6864,7 +6883,8 @@ void AfterglowAudioProcessor::setStateInformation(const void* data, int size)
             if (presetXml->hasTagName(parameters.state.getType()))
             {
                 auto presetState = juce::ValueTree::fromXml(*presetXml);
-                if (migrateStateToCurrentSchema(presetState))
+                if (completeCompatibleState(presetState, false).wasOk()
+                    && validateSequencerTargetState(presetState))
                     savedState = presetState;
             }
     }

@@ -132,7 +132,7 @@ inline void drawGearIcon(juce::Graphics& g, juce::Rectangle<float> bounds)
 }
 
 // SV-Sampler's 590 x 420 floating theme window, extracted from its canvas.
-// Palette/file association belong to the processor; the UI and callbacks to the editor.
+// Palette/file association belong to the global theme store; UI and callbacks to the editor.
 class ComponentThemeEditor final : public juce::Component, private juce::ChangeListener, private juce::ListBoxModel
 {
 public:
@@ -193,8 +193,8 @@ public:
             else palette[selected()]=roles[selected()].factory;
             changedPalette();
         };
-        resetAll.onClick=[this] { palette=factoryPalette(); changedPalette(); };
-        saveDefault.onClick=[this] { report(writeTheme(settingsDirectory.getChildFile("Theme.xml"),palette)?"Default colours saved for new instances.":"Unable to save default colours."); };
+        resetAll.onClick=[this] { palette=factoryPalette(); palette.themePercent=50.0; changedPalette(); };
+        saveDefault.onClick=[this] { report(writeTheme(settingsDirectory.getChildFile("Theme.xml"),palette)?"Default theme saved.":"Unable to save default colours."); };
         load.onClick=[this] { showThemeMenu(); }; save.onClick=[this] { saveFile(false); }; saveAs.onClick=[this] { saveFile(true); };
         close.onClick=[this] { show(false); };
         setMouseClickGrabsKeyboardFocus(false); setSize(designWidth,designHeight); setVisible(false);
@@ -408,7 +408,7 @@ private:
     }
     void commitFile(const juce::File& file)
     {
-        if(writeTheme(file,palette)) { themeFile=file; report("Saved "+file.getFileName()); }
+        if(writeTheme(file,palette)) { themeFile=file; changedPalette(); report("Saved "+file.getFileName()); }
         else report("Unable to save file.");
     }
     void confirmSave(juce::File file, bool confirmEvenIfMissing=false)

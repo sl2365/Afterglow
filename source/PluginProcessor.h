@@ -3,7 +3,8 @@
 #include <JuceHeader.h>
 #include "AfterglowSequencer.h"
 #include "AfterglowWetFreeze.h"
-#include "ThemePalette.h"
+#include "AfterglowCycleReverse.h"
+#include "SharedThemeStore.h"
 #include <array>
 #include <optional>
 
@@ -62,7 +63,7 @@ public:
     void randomiseSequencerTargets(int bank);
     void removeSequencerTarget(int bank, int slot);
     juce::Colour sequencerColour(int bank) const noexcept
-    { return afterglowTheme::colour(componentColours, afterglowTheme::sequencerRole(bank)); }
+    { return afterglowTheme::colour(sharedTheme().palette, afterglowTheme::sequencerRole(bank)); }
     std::optional<float> getSequencerAnimatedNormalised(
         const juce::String& parameterId) const noexcept;
     int getEditorZoomPercent() const noexcept
@@ -74,20 +75,14 @@ public:
         editorZoomPercent.store(juce::jlimit(75, 300, percent),
                                 std::memory_order_relaxed);
     }
-    // Message-thread-only component palette, never serialized with host or
-    // effect-preset state.
-    afterglowTheme::Palette& componentPalette() noexcept
-    {
-        return componentColours;
-    }
-    juce::File& componentThemeFile() noexcept
-    {
-        return associatedThemeFile;
-    }
-    const juce::File& componentThemeSettings() const noexcept
-    {
-        return themeSettings;
-    }
+    // Global live theme, shared by every editor, independent of host/preset state.
+    afterglowTheme::Palette& componentPalette() noexcept { return sharedTheme().palette; }
+    juce::File& componentThemeFile() noexcept { return sharedTheme().association; }
+    const juce::File& componentThemeSettings() const noexcept { return sharedTheme().settings; }
+    void componentThemeChanged() { sharedTheme().changed(); }
+    void flushComponentTheme() { sharedTheme().flush(); }
+    void serviceComponentTheme(bool forcePoll=false) { sharedTheme().service(forcePoll); }
+    std::uint64_t componentThemeRevision() const noexcept { return sharedTheme().revision(); }
     bool isMidiLearnTarget(const juce::String& id) const;
     void nudgeSequencerPattern(bool gates, int displacement, int bank = 0);
     static juce::Array<juce::File> listUserSequences();
@@ -106,13 +101,10 @@ public:
     }
 
 private:
-    afterglowTheme::Palette componentColours
-        = afterglowTheme::factoryPalette();
-    juce::File associatedThemeFile;
-    juce::File themeSettings;
-    static constexpr int stateSchemaVersion = 45;
+    static afterglowTheme::SharedThemeStore& sharedTheme();
+    static constexpr int stateSchemaVersion = 46;
     static constexpr int delayChannelCount = 2;
-    static constexpr int delayModeCount = 21;
+    static constexpr int delayModeCount = 22;
     static constexpr int distortionTypeCount = 17;
     static constexpr size_t multiTapCount = 4;
     static constexpr size_t distortionCombBufferSize = 96;
@@ -217,6 +209,10 @@ private:
         std::atomic<float>* twinTapeShine2 = nullptr;
         std::atomic<float>* twinTapeGain1 = nullptr;
         std::atomic<float>* twinTapeGain2 = nullptr;
+        std::atomic<float>* cycleFadeIn = nullptr;
+        std::atomic<float>* cycleFadeOut = nullptr;
+        std::atomic<float>* cycleOverlap = nullptr;
+        std::atomic<float>* cyclePan = nullptr;
         std::atomic<float>* sequencerEnabled = nullptr;
         std::atomic<float>* sequencerHostSync = nullptr;
         std::atomic<float>* sequencerRate = nullptr;
@@ -263,6 +259,7 @@ private:
     void resetColourState() noexcept;
     void resetTwinTapeState() noexcept;
     void resetProcessingState() noexcept;
+    void resetCycleReverseState() noexcept;
     float readDelaySample(int channel, float delaySamples) const;
     float readColourDelaySample(int channel, float delaySamples) const;
     float readDigitalDelay(int channel, float modulationSamples);
@@ -329,7 +326,7 @@ private:
     static float applyFeedbackSaturation(float sample, float headroom) noexcept;
     static void applyOutputSafety(float& left, float& right) noexcept;
     static float sanitiseSample(float sample, float limit) noexcept;
-    bool migrateStateToCurrentSchema(juce::ValueTree&);
+    juce::Result completeCompatibleState(juce::ValueTree&, bool hostState);
     void restoreSequenceSelection(const juce::ValueTree&);
     afterglow::sequencer::TargetLayout sequencerTargetLayout() const noexcept;
     static bool validateSequencerTargetState(const juce::ValueTree&);
@@ -340,6 +337,11 @@ private:
         juce::RangedAudioParameter* valueParameter = nullptr) const noexcept;
 
     juce::AudioBuffer<float> delayBuffer;
+    afterglow::cycleReverse::History cycleHistory;
+    afterglow::cycleReverse::Transport cycleTransport;
+    std::array<afterglow::cycleReverse::Voice, delayChannelCount> cycleStereoVoices;
+    std::array<afterglow::cycleReverse::Voice, multiTapCount> cycleTapVoices;
+    bool cycleTapRunning = false;
     std::array<juce::AudioBuffer<float>, diffusionStageCount>
         diffusionStageBuffer;
     afterglow::freeze::WetFreeze wetFreeze;
@@ -408,6 +410,8 @@ private:
     LinearSmoother colourModeBlend;
     LinearSmoother twinTapeModeBlend;
     LinearSmoother grainModeBlend;
+    LinearSmoother cycleModeBlend;
+    LinearSmoother cyclePanValue;
 
     LinearSmoother feedbackValue;
     LinearSmoother echoOffsetValue;
@@ -670,6 +674,7 @@ private:
     std::array<uint32_t, delayChannelCount> ghostOscillatorSamples {};
     float duckEnvelope = 0.0f;
     mutable juce::CriticalSection savedParameterStateLock;
+    juce::ValueTree factoryParameterState;
     juce::ValueTree savedParameterState;
     std::atomic<bool> pendingProcessingReset { false };
     std::array<int, afterglow::sequencer::bankCount> selectedWaveforms { 4, 4, 4 };
