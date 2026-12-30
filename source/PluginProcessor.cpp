@@ -950,7 +950,8 @@ juce::Result AfterglowAudioProcessor::completeCompatibleState(juce::ValueTree& s
             if (schema >= 39 && schema <= 41) return 53;
             if (schema == 42 || schema == 43) return 55;
             if (schema == 44 || schema == 45) return 69;
-            if (schema == 46 || schema == stateSchemaVersion) return static_cast<int>(targets.size());
+            if (schema == 46 || schema == 47) return 73;
+            if (schema == stateSchemaVersion) return static_cast<int>(targets.size());
             return -1; // Unverified pre-release / schema-less target catalogue.
         },
         isTargetAssignmentId, targetParameterId, juce::Identifier("editorZoomPercent"), hostState);
@@ -1859,7 +1860,7 @@ std::optional<float> AfterglowAudioProcessor::getSequencerAnimatedNormalised(con
     const int choice = afterglow::sequencer::targetChoiceForParameter(parameterId);
     if (choice <= 0 || choice > static_cast<int>(sequencerAnimatedNormalised.size())
         || load(masterSequencerEnabled) < 0.5f || !isSequencerTargetAssigned(choice)
-        || load(raw.bypass) >= 0.5f || lastCallbackWasBypassed.load(std::memory_order_relaxed)) return std::nullopt;
+        || lastCallbackWasBypassed.load(std::memory_order_relaxed)) return std::nullopt;
     const auto lastCallback = lastProcessBlockMs.load(std::memory_order_relaxed);
     if (lastCallback == 0 || juce::Time::getMillisecondCounter() - lastCallback > 250u) return std::nullopt;
     const float value = sequencerAnimatedNormalised[static_cast<size_t>(choice - 1)].load(std::memory_order_relaxed);
@@ -2921,7 +2922,9 @@ void AfterglowAudioProcessor::releaseResources()
 
 double AfterglowAudioProcessor::getTailLengthSeconds() const
 {
-    if (load(raw.freeze) > 0.5f)
+    if (load(raw.freeze) > 0.5f
+        || (load(masterSequencerEnabled) >= 0.5f
+            && isSequencerTargetAssigned(afterglow::sequencer::freezeSwitchTargetChoice)))
         return 1200.0;
 
     const auto feedback = feedbackGainForPercentage(load(raw.feedback));
@@ -4232,7 +4235,10 @@ void AfterglowAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
         multiTapDelayValue[tap].setTargetValue(targetTapDelay[tap]);
     multiTapBlend.setTargetValue(multiTapTarget ? 1.0f : 0.0f);
 
-    const bool freezeRequested = load(raw.freeze) > 0.5f;
+    bool freezeIsSequenced = false;
+    for (const auto& frame : frames)
+        freezeIsSequenced = freezeIsSequenced || frame[static_cast<size_t>(afterglow::sequencer::freezeSwitchTargetChoice)].assigned;
+    const bool freezeRequested = sequenced(afterglow::sequencer::freezeSwitchTargetChoice, raw.freeze) >= 0.5f;
     if (freezeRequested && ! previousFreezeRequest)
         freezeGeneration.fetch_add(1, std::memory_order_acq_rel);
     previousFreezeRequest = freezeRequested;
@@ -4308,7 +4314,7 @@ void AfterglowAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
         0.0f, 1.0f, sequenced(32, raw.mix) * 0.01f));
     outputGainValue.setTargetValue(juce::Decibels::decibelsToGain(
         sequenced(35, raw.output)));
-    bypassValue.setTargetValue(load(raw.bypass) > 0.5f ? 1.0f : 0.0f);
+    bypassValue.setTargetValue(sequenced(afterglow::sequencer::bypassTargetChoice, raw.bypass) >= 0.5f ? 1.0f : 0.0f);
     driveValue.setTargetValue(juce::jlimit(
         0.0f, 1.0f, sequenced(36, raw.drive) * 0.01f));
 
@@ -6848,7 +6854,9 @@ void AfterglowAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
             audibleWet[1] *= 1.0f + cycleAmount * juce::jmin(0.0f, cyclePan);
         }
         applyOutputSafety(audibleWet[0], audibleWet[1]);
-        if (freezeDuration.process(wetFreeze, audibleWet[0], audibleWet[1]))
+        // A timed sequenced hold expires locally, without rewriting the saved
+        // Freeze parameter. Its next low-to-high step will retrigger normally.
+        if (freezeDuration.process(wetFreeze, audibleWet[0], audibleWet[1]) && !freezeIsSequenced)
         {
             freezeExpiredGeneration.store(
                 freezeGeneration.load(std::memory_order_acquire),

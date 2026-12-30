@@ -75,7 +75,7 @@ struct TargetInfo
     TargetResponse response = TargetResponse::automatic;
 };
 
-inline constexpr std::array<TargetInfo, 73> targets
+inline constexpr std::array<TargetInfo, 75> targets
 {{
     { "timeL", "Left Time" },
     { "timeR", "Right Time" },
@@ -149,7 +149,9 @@ inline constexpr std::array<TargetInfo, 73> targets
     { "cycleFadeIn", "Cycle Fade In" },
     { "cycleFadeOut", "Cycle Fade Out" },
     { "cycleOverlap", "Cycle Overlap" },
-    { "cyclePan", "Cycle Pan" }
+    { "cyclePan", "Cycle Pan" },
+    { "freeze", "Freeze" },
+    { "bypass", "Bypass" }
 }};
 
 inline constexpr int sequencerAttackTargetChoice = 40;
@@ -175,6 +177,8 @@ inline constexpr int cycleFadeInTargetChoice = 70;
 inline constexpr int cycleFadeOutTargetChoice = 71;
 inline constexpr int cycleOverlapTargetChoice = 72;
 inline constexpr int cyclePanTargetChoice = 73;
+inline constexpr int freezeSwitchTargetChoice = 74;
+inline constexpr int bypassTargetChoice = 75;
 
 inline constexpr int bankControlChoice(int baseChoice, int bank) noexcept
 {

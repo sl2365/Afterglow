@@ -1409,7 +1409,7 @@ public:
                         afterglow::sequencer::targetPhaseParameterId(slot, bankIndex));
             }
             setName("Targets");
-            setTooltip("Drop a parameter label here. Left dial: Depth; right dial: Phase.");
+            setTooltip("Drop a parameter label or Freeze/Power button here. Left dial: Depth; right dial: Phase.");
         }
 
         void visitMidiTargetDials(const std::function<void(juce::Component&, const juce::String&, juce::Rectangle<int>, bool)>& visit)
@@ -1782,7 +1782,7 @@ public:
             {
                 setMouseCursor(juce::MouseCursor::NormalCursor);
                 setName("Targets");
-                setTooltip("Drop a parameter label here. Left dial: Depth; right dial: Phase.");
+                setTooltip("Drop a parameter label or Freeze/Power button here. Left dial: Depth; right dial: Phase.");
                 if (showHelp != nullptr)
                     showHelp(parameterHelp("Targets", getTooltip()));
             }
@@ -4237,7 +4237,8 @@ void AfterglowAudioProcessorEditor::LookAndFeel::drawToggleButton(
                                 { return afterglowTheme::ink(*this, colour); });
         return;
     }
-    const bool active = button.getToggleState();
+    const bool active = static_cast<bool>(button.getProperties().getWithDefault(
+        "animatedToggleState", button.getToggleState()));
     const bool enabled = button.isEnabled();
     auto activeColour = ledOnly
         ? afterglowTheme::ink(*this, juce::Colour(0xffff9363))
@@ -4846,7 +4847,8 @@ AfterglowAudioProcessorEditor::AfterglowAudioProcessorEditor(AfterglowAudioProce
     freezeButton.getProperties().set("snowflakeIcon", true);
     freezeButton.getProperties().set("yellowActive", true);
     freezeButton.setClickingTogglesState(false);
-    freezeButton.setTooltip("Hold or toggle Freeze to sustain the captured delay without decay");
+    freezeButton.setMouseCursor(juce::MouseCursor::PointingHandCursor);
+    freezeButton.setTooltip("Hold or toggle Freeze to sustain the captured delay without decay; drag to TARGETS");
     content.addAndMakeVisible(freezeButton);
 
     freezeModeButton.getProperties().set("freezeModeLed", true);
@@ -4875,36 +4877,24 @@ AfterglowAudioProcessorEditor::AfterglowAudioProcessorEditor(AfterglowAudioProce
             *parameter,
             [this](float value)
             {
-                const juce::ScopedValueSetter<bool> guard(
-                    updatingFreezeControls, true);
-                freezeModeButton.setToggleState(value >= 0.5f,
-                                                juce::dontSendNotification);
+                const bool toggle = value >= 0.5f;
+                freezeButton.setToggleMode(toggle);
+                freezeModeButton.setToggleState(toggle, juce::dontSendNotification);
             });
 
-    freezeButton.onStateChange = [this]
-    {
-        if (updatingFreezeControls || freezeModeButton.getToggleState())
-            return;
-
-        setFreezeActiveFromUi(freezeButton.isDown());
-    };
     freezeButton.onClick = [this]
     {
+        if (updatingFreezeControls) return;
+        const bool active = freezeButton.getToggleState();
+        setFreezeActiveFromUi(active);
         if (freezeModeButton.getToggleState())
-        {
-            const bool active = ! freezeButton.getToggleState();
-            setFreezeActiveFromUi(active);
             information.setText(active
-                ? "FREEZE: ON | The recent wet output loops without decay.\nClick FREEZE again to fade back to the continuously running delay."
+                ? "FREEZE: ON | The recent wet output loops without decay."
                 : "FREEZE: OFF | The wet loop fades back to the live delay tail.",
                 juce::dontSendNotification);
-        }
-        else
-        {
-            information.setText(
-                "FREEZE: RELEASED | The captured wet output fades back to the live delay.\nHold FREEZE to repeat recent wet sound without changing the feedback path.",
-                juce::dontSendNotification);
-        }
+        else if (!active)
+            information.setText("FREEZE: RELEASED | The captured wet output fades back to the live delay.",
+                                juce::dontSendNotification);
     };
     freezeModeButton.onClick = [this]
     {
@@ -4914,7 +4904,7 @@ AfterglowAudioProcessorEditor::AfterglowAudioProcessorEditor(AfterglowAudioProce
 
         setFreezeActiveFromUi(false);
         information.setText(freezeModeButton.getToggleState()
-            ? "FREEZE MODE: TOGGLE | Each FREEZE click alternates between captured and released states."
+            ? "FREEZE MODE: TOGGLE | Each FREEZE press alternates between captured and released states."
             : "FREEZE MODE: MOMENTARY | The delay remains frozen only while FREEZE is held.",
             juce::dontSendNotification);
     };
@@ -5467,7 +5457,8 @@ AfterglowAudioProcessorEditor::AfterglowAudioProcessorEditor(AfterglowAudioProce
     };
 
     bypassButton.setName("Power");
-    bypassButton.setTooltip("Switch Afterglow processing on or off");
+    bypassButton.setMouseCursor(juce::MouseCursor::PointingHandCursor);
+    bypassButton.setTooltip("Switch Afterglow processing on or off; drag to TARGETS");
     bypassButton.getProperties().set("ledOnly", true);
     bypassButton.getProperties().set("ledDiameter", 24.0f);
     bypassButton.getProperties().set(
@@ -5614,7 +5605,7 @@ AfterglowAudioProcessorEditor::AfterglowAudioProcessorEditor(AfterglowAudioProce
 
     information.setText(
         "AFTERGLOW " + juce::String(JucePlugin_VersionString)
-            + " | Drag a parameter label onto the sequencer target list\n"
+            + " | Drag a label or Freeze/Power onto TARGETS\n"
               "SEQ opens or closes the modulation panel without disturbing the delay layout.",
         juce::dontSendNotification);
     information.setColour(juce::Label::textColourId, juce::Colours::lightgrey);
@@ -5817,6 +5808,7 @@ AfterglowAudioProcessorEditor::AfterglowAudioProcessorEditor(AfterglowAudioProce
 
 AfterglowAudioProcessorEditor::~AfterglowAudioProcessorEditor()
 {
+    freezeButton.releaseMomentary();
     closingEditor = true;
     stopTimer();
     componentThemeEditor.reset();
@@ -5883,6 +5875,27 @@ void AfterglowAudioProcessorEditor::mouseDown(
         juce::roundToInt(relativeEvent.position.y));
     if (row < 0)
         showPresetContextMenu({}, event.getScreenPosition());
+}
+
+void AfterglowAudioProcessorEditor::mouseDrag(const juce::MouseEvent& event)
+{
+    // The existing editor listener observes child controls. Start the same
+    // target-list drag as a parameter heading, without changing a normal click.
+    if (!event.mods.isLeftButtonDown() || event.getDistanceFromDragStart() < 4
+        || !sequencerOpen || isDragAndDropActive()
+        || (midiLearnOverlay != nullptr && midiLearnOverlay->isVisible()))
+        return;
+
+    const auto* source = event.eventComponent;
+    juce::String parameterId;
+    if (source == &freezeButton) parameterId = "freeze";
+    else if (source == &bypassButton) parameterId = "bypass";
+    if (afterglow::sequencer::targetChoiceForParameter(parameterId) <= 0)
+        return;
+
+    if (source == &freezeButton) freezeButton.cancelPressForTargetDrag();
+    startDragging(juce::var(juce::String(sequencerTargetDragPrefix) + parameterId),
+                  event.eventComponent);
 }
 
 void AfterglowAudioProcessorEditor::mouseEnter(
@@ -6411,6 +6424,36 @@ void AfterglowAudioProcessorEditor::updateAnimatedParameterDisplays()
             dial->slider.repaint();
         }
     }
+
+    const auto liveValue = [this, animate](const juce::String& id) -> std::optional<float>
+    {
+        return animate ? processor.getSequencerAnimatedNormalised(id) : std::nullopt;
+    };
+    const auto paintOnly = [](juce::Component& component, const juce::Identifier& key,
+                             const juce::var& value)
+    {
+        auto& animationProperties = component.getProperties();
+        if (value.isVoid())
+        {
+            if (!animationProperties.contains(key)) return;
+            animationProperties.remove(key);
+        }
+        else
+        {
+            if (animationProperties.contains(key) && animationProperties[key] == value) return;
+            animationProperties.set(key, value);
+        }
+        component.repaint();
+    };
+    const auto showToggle = [&paintOnly](juce::ToggleButton& button,
+                                       std::optional<float> value, bool inverted = false)
+    {
+        paintOnly(button, "animatedToggleState", value.has_value()
+            ? juce::var((*value >= 0.5f) != inverted) : juce::var());
+    };
+    // The top-bar power LED has the inverse meaning of the Bypass parameter.
+    showToggle(bypassButton, liveValue("bypass"), true);
+    showToggle(freezeButton, liveValue("freeze"));
 }
 
 void AfterglowAudioProcessorEditor::randomiseDelayParameters()
@@ -8317,6 +8360,7 @@ void AfterglowAudioProcessorEditor::resized()
 
 void AfterglowAudioProcessorEditor::timerCallback()
 {
+    freezeButton.checkMomentaryRelease();
     processor.serviceComponentTheme();
     if (observedThemeRevision != processor.componentThemeRevision())
     {

@@ -19,6 +19,7 @@ public:
     void paint(juce::Graphics&) override;
     void resized() override;
     void mouseDown(const juce::MouseEvent&) override;
+    void mouseDrag(const juce::MouseEvent&) override;
     void mouseEnter(const juce::MouseEvent&) override;
     bool keyPressed(const juce::KeyPress&) override;
 private:
@@ -247,7 +248,87 @@ private:
     SteppedComboBox distortionTypeBox;
     juce::Label distortionTypeLabel;
     std::unique_ptr<juce::ParameterAttachment> distortionTypeAttachment;
-    juce::ToggleButton freezeButton;
+    class FreezeGestureButton final : public juce::ToggleButton
+    {
+    public:
+        void setToggleMode(bool toggle)
+        {
+            if (toggleMode == toggle) return;
+            releaseMomentary();
+            toggleMode = toggle;
+            toggleMouseGesture = false;
+            setClickingTogglesState(toggle);
+        }
+        void mouseDown(const juce::MouseEvent& event) override
+        {
+            if (!isEnabled() || !event.mods.isLeftButtonDown()) return;
+            releaseMomentary();
+            momentaryGesture = false;
+            toggleMouseGesture = toggleMode;
+            if (!toggleMode)
+            {
+                momentaryGesture = true;
+                momentaryHeld = true;
+                setToggleState(true, juce::sendNotificationSync);
+                return;
+            }
+            // Toggle on the press; releasing the mouse must never toggle again.
+            stateBeforePress = getToggleState();
+            setToggleState(!stateBeforePress, juce::sendNotificationSync);
+        }
+        void mouseDrag(const juce::MouseEvent&) override {}
+        void mouseUp(const juce::MouseEvent&) override
+        {
+            if (momentaryGesture)
+            {
+                momentaryGesture = false;
+                releaseMomentary();
+                return;
+            }
+            toggleMouseGesture = false;
+        }
+        void cancelPressForTargetDrag()
+        {
+            // A sequencer target drag must not leave the Freeze setting changed.
+            releaseMomentary();
+            momentaryGesture = false;
+            if (toggleMouseGesture)
+            {
+                toggleMouseGesture = false;
+                setToggleState(stateBeforePress, juce::sendNotificationSync);
+            }
+        }
+        void releaseMomentary()
+        {
+            if (!momentaryHeld) return;
+            momentaryHeld = false;
+            setToggleState(false, juce::sendNotificationSync);
+        }
+        void checkMomentaryRelease()
+        {
+            if (momentaryHeld && (!isShowing() || !isEnabled()
+                || !juce::ModifierKeys::getCurrentModifiersRealtime().isLeftButtonDown()))
+                releaseMomentary();
+        }
+        void visibilityChanged() override
+        {
+            if (!isVisible()) releaseMomentary();
+            juce::ToggleButton::visibilityChanged();
+        }
+        void enablementChanged() override
+        {
+            if (!isEnabled()) releaseMomentary();
+            juce::ToggleButton::enablementChanged();
+        }
+    private:
+        bool toggleMode = false;
+        bool momentaryGesture = false;
+        bool toggleMouseGesture = false;
+        bool stateBeforePress = false;
+        bool momentaryHeld = false;
+    };
+
+    FreezeGestureButton freezeButton;
     std::unique_ptr<juce::ParameterAttachment> freezeAttachment;
     juce::ToggleButton freezeModeButton;
     std::unique_ptr<juce::ParameterAttachment> freezeModeAttachment;

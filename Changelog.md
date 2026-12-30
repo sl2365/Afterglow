@@ -1,5 +1,11 @@
 # Afterglow — Changelog
 
+## 1.98.7 — Freeze and Bypass sequencer targets — 30 December 2026
+
+- Add Freeze and Bypass as directly draggable, mirrored switch targets across all three sequencers. Preserve prior target indices and older presets.
+- Match Expanse v1.85.8 gesture and paint-only animation: Freeze toggles on press, drag restores the saved setting, and Power displays the inverse of sequenced Bypass when ANIMATE is on.
+- Route sequenced switches through the existing wet Freeze and smoothed in-plugin Bypass. Preserve manual timed Freeze expiry; sequenced expiry does not rewrite the saved setting.
+
 ## 1.98.6 — Circular timing icons and LED glow — 30 December 2026
 
 - Use smaller, inset Link and Ping-Pong glyphs in their existing 18 px buttons, now circular like SC. Apply the matching circular Link treatment to the sequencers.

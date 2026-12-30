@@ -53,7 +53,7 @@ Download the latest release using the Release badge above, extract the archive a
 2. Set Left and Right Time, choosing MS, Sync, Straight, Dotted or Triplets independently.
 3. Raise MIX to hear the echoes and adjust FDBK for the desired number of repeats. Start below 100% feedback.
 4. Try Tape I or Brigade for darker echoes, or Pitch for transposed repeats.
-5. Open SEQ and drag an eligible parameter label into TARGETS to add modulation. Use MULTI for four independently timed taps where supported.
+5. Open SEQ and drag an eligible parameter label, Freeze button or Power LED into TARGETS to add modulation. Use MULTI for four independently timed taps where supported.
 
 ### Signal flow
 
@@ -264,7 +264,7 @@ Pairs a clear forward audible repeat with a separate reverse-grain regeneration 
   Per-mode saturation and stereo-linked static wet-output safety keep extreme output bounded without envelope-following gain or compressor pumping. Cross Feedback remains continuously variable; at 100% Cross, each repeat feeds the opposite channel while retaining normal stereo input routing.
 - The compact snowflake button captures the recent stereo wet output for decay-free repetition, with crossfades on activation, release, loop joins and buffer-length changes. The feedback delay continues underneath; releasing Freeze fades back to its live tail without recirculating a switching click.
 
-  The neighbouring switch shows `M` above an unlit LED for Momentary—the default, active only while held—or `T` above a lit LED for Toggle, which latches and releases Freeze on successive clicks. Beside it, the small `BUF` and `TIME` knobs are always available: Buffer sets a 20–1000 ms loop; Time sets the hold to `INF` or 0.1–30 s.
+  The neighbouring switch shows `M` above an unlit LED for Momentary—the default, active only while held—or `T` above a lit LED for Toggle, which latches and releases Freeze on successive presses. Beside it, the small `BUF` and `TIME` knobs are always available: Buffer sets a 20–1000 ms loop; Time sets the hold to `INF` or 0.1–30 s.
 
   The labelled `S` LED switches Time to host-tempo divisions and bars (up to eight bars); Buffer remains in milliseconds. Hover or adjust either knob to read its value in the help strip.
 - Ping-Pong is a dedicated smoothed topology: it sums the input safely into the Left delay, transfers the processed Left output directly into the Right delay, then applies FDBK only when the Right output returns to Left. A complete stereo circuit receives one Feedback multiplication. Turning Ping-Pong off restores the Cross knob's normal stereo matrix without a hard switch.
@@ -389,7 +389,7 @@ Pairs a clear forward audible repeat with a separate reverse-grain regeneration 
 
 #### Targets and display
 
-- Drag a dotted knob label or handle into TARGETS. Each bank holds up to 16 destinations. Every destination can belong to only one bank; dropping an existing assignment on another bank asks Move or Keep. New assignments start enabled with 100% Depth and 0° Phase. Move retains the enabled state, Depth and Phase. Depth adjusts modulation amount from 0–100%; Phase shifts the pattern from 0–360°.
+- Drag a dotted knob label, handle, Freeze button or Power LED into TARGETS. Freeze and Bypass are mirrored switch targets: at full target depth a visible magnitude of 50% or more turns the switch on in any polarity. ANIMATE displays the sequenced switch states without changing the saved settings; the Power LED is inverted relative to Bypass. Each bank holds up to 16 destinations. Every destination can belong to only one bank; dropping an existing assignment on another bank asks Move or Keep. New assignments start enabled with 100% Depth and 0° Phase. Move retains the enabled state, Depth and Phase. Depth adjusts modulation amount from 0–100%; Phase shifts the pattern from 0–360°.
 
   The coloured dot bypasses an assignment, and the cross removes it. Scroll the rows or use the chevrons when needed.
 - The target !!! randomises assignments without duplicates or changes to the main controls or patterns. Stereo and Multi-Tap Time targets follow milliseconds or tempo divisions according to the selected timing families. Filtered choices span only their allowed note divisions; unrestricted Sync retains the previous modulation. Bank controls and shared Gate timing/envelope controls are also assignable; bank-control modulation uses the previous block's evaluated samples to avoid circular dependencies.

@@ -102,7 +102,7 @@ public:
 
 private:
     static afterglowTheme::SharedThemeStore& sharedTheme();
-    static constexpr int stateSchemaVersion = 47;
+    static constexpr int stateSchemaVersion = 48;
     static constexpr int delayChannelCount = 2;
     static constexpr int delayModeCount = 22;
     static constexpr int distortionTypeCount = 17;
