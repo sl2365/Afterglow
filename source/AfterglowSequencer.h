@@ -423,6 +423,14 @@ inline float combineModulation(float base, const std::array<ModulationFrame, ban
     }
     return juce::jlimit(0.0f, 1.0f, base);
 }
+// The visible Power LED is the opposite of the stored Bypass parameter.
+// Evaluate the shared switch threshold in Power space, then return Bypass
+// space to the existing audio crossfade and animation code.
+inline float combineBypassAsPower(float baseBypass,
+    const std::array<ModulationFrame, bankCount>& frames) noexcept
+{
+    return 1.0f - combineModulation(1.0f - baseBypass, frames, bypassTargetChoice, 2);
+}
 inline double beatsForRate(int rateIndex) noexcept
 {
     constexpr std::array<double, rateChoiceCount> beats

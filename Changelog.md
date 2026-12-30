@@ -1,5 +1,9 @@
 # Afterglow — Changelog
 
+## 1.98.8 — Sequenced Power polarity — 30 December 2026
+
+- Correct the Bypass sequencer target so effect Power follows the same mirrored ±50% threshold as other switches. High steps enable processing, low steps bypass processing. Preserve saved states, existing Power animation and manual/host controls.
+
 ## 1.98.7 — Freeze and Bypass sequencer targets — 30 December 2026
 
 - Add Freeze and Bypass as directly draggable, mirrored switch targets across all three sequencers. Preserve prior target indices and older presets.

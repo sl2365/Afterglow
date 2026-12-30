@@ -1850,7 +1850,9 @@ float AfterglowAudioProcessor::applySequencerFrames(int targetChoice, float base
     if (!assigned) { animated.store(-1.0f, std::memory_order_relaxed); return baseValue; }
     const float base = juce::jlimit(0.0f, 1.0f, parameter->convertTo0to1(baseValue));
     const int selectorChoiceCount = sequencerSelectorChoiceCounts[static_cast<size_t>(targetChoice - 1)];
-    const float value = afterglow::sequencer::combineModulation(base, frames, targetChoice, selectorChoiceCount);
+    const float value = targetChoice == afterglow::sequencer::bypassTargetChoice
+        ? afterglow::sequencer::combineBypassAsPower(base, frames)
+        : afterglow::sequencer::combineModulation(base, frames, targetChoice, selectorChoiceCount);
     const float actual = parameter->convertFrom0to1(value);
     animated.store(selectorChoiceCount > 0 ? parameter->convertTo0to1(actual) : value, std::memory_order_relaxed);
     return actual;
