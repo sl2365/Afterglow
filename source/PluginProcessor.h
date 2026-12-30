@@ -360,6 +360,7 @@ private:
     afterglow::sequencer::GateRouteEnvelopes sequencerGateEnvelopes;
     std::array<juce::RangedAudioParameter*, afterglow::sequencer::targets.size()>
         sequencerTargetParameters {};
+    std::array<int, afterglow::sequencer::targets.size()> sequencerSelectorChoiceCounts {};
     mutable std::array<std::atomic<float>, afterglow::sequencer::targets.size()>
         sequencerAnimatedNormalised {};
 

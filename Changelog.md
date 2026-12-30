@@ -1,5 +1,19 @@
 # Afterglow — Changelog
 
+## 1.98.3 — Template v0.1.85 sequencer selector compatibility — 30 December 2026
+
+- Adopt the exact shared mirrored switch/radio target modulation and visible ±50% switch threshold from Template v0.1.85, including cached selector type detection and legal discrete animation values. Select the state from the already shaped sequence before applying target Depth.
+- New target assignments start at 100% Depth; moves retain existing Depth, Phase and enabled state. Preserve continuous and stepped rotary modulation (including synced timing divisions), all 73 existing target choices, all delay DSP, UI and schema 46. Afterglow currently has no assignable switch or radio targets; this is compatibility for future additions.
+- Confirm the existing tolerant preset completion helper is identical to Template v0.1.85; missing fields still use factory defaults and Save/Save As writes a complete preset. Maintain existing migrations and preset IDs.
+- Standalone C++17/UBSan tests against both Template v0.1.85 and the previous Afterglow core passed 450,513 selector/rotary cases, including shaped Sine thresholds, all banks/polarities and legal radio states. Extracted preset state completion/detent tests passed for schema 46 and older formats. Full Windows VST3 compilation and PHI testing remain outstanding.
+
+## 1.98.2 — Continuous knob travel — 28 December 2026
+
+- Correct the excessive endpoint travel caused by the old steep power curves on Left/Right and Quad Time, Duck Attack/Release, Mod Rate, Ghost Detune, Lo/Hi Cut, Freeze Buffer and Freeze Time (including INF). Apply finite-slope softened power/log curves only to the attached editor knobs, with a maximum adjacent legal-value gap of 0.625% of full travel for the corrected continuous controls.
+- Soften Ghost Shift around zero and use a centred, piecewise-linear OUT mapping. Preserve the exact Template bipolar centre-detent implementation. Leave discrete note divisions, sequencer step counts, Phaser Stages, Twin Tape speed selections and other normal legal increments intact.
+- Preserve all processor parameters, ranges, defaults, values, parameter IDs, original host normalisation, preset and MIDI mappings, sequencer modulation and DSP. Convert animated main-panel indicator positions to the new editor curves following mode/timing reattachments.
+- Standalone travel tests verified every legal increment across all corrected ranges and both endpoints, monotonicity, inverse precision and bipolar detents. An extracted attachment-path test using stand-in JUCE interfaces verified legal-value snapping, preserved host mappings and context rebindings. The full Windows VST3 build and physical knob gestures in PHI require local validation.
+
 ## 1.98.1 — Windows build correction — 28 December 2026
 
 - Correct both MSVC C2589 errors in the Cycle Reverse wet PAN calculation: use JUCE jmax/jmin instead of Windows macro-sensitive std::max/min. Define NOMINMAX before windows.h to avoid further collisions. The balance math is unchanged.

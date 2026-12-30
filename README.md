@@ -256,7 +256,7 @@ Pairs a clear forward audible repeat with a separate reverse-grain regeneration 
 
 #### Feedback, Freeze and stereo image
 
-- Hold Shift before dragging, or while scrolling over a knob or slider, for one-fifth movement. Bipolar knobs catch their exact neutral value when crossing it, including during fine adjustment and scrolling. A normal drag has a small centre catch; fine movement can leave the centre by the next legal increment. Unipolar knobs have no detents. Typed values, preset and Init resets, automation and MIDI Learn are not snapped. Shift also gives finer movement for sequencer steps and target Depth controls.
+- Hold Shift before dragging, or while scrolling over a knob or slider, for one-fifth movement. Bipolar knobs catch their exact neutral value when crossing it, including during fine adjustment and scrolling. A normal drag has a small centre catch; fine movement can leave the centre by the next legal increment. Unipolar knobs have no detents. Continuous controls use smooth endpoint travel without extra catches; only genuine discrete choices retain their steps. Typed values, preset and Init resets, automation and MIDI Learn are not snapped. Shift also gives finer movement for sequencer steps and target Depth controls.
 - Feedback runs from 0% to 200%. The displayed 0-80% maps directly to loop regeneration. From 80-97%, a smooth transition reaches the high-feedback square-root response; 97-100% continues through exact unity. The displayed 100-200% range maps linearly to 100-125% internal regeneration.
 
   Above exact unity, a common unity-slope saturation fades in after each mode's own feedback colour, retaining self-oscillation while giving loud limit cycles a denser, warmer harmonic shape. Pitch Rev adds a small fixed transposition-dependent loop loss above unity so large shifts can leave the audible band instead of locking into a permanent sub-bass tone.
@@ -389,7 +389,7 @@ Pairs a clear forward audible repeat with a separate reverse-grain regeneration 
 
 #### Targets and display
 
-- Drag a dotted knob label or handle into TARGETS. Each bank holds up to 16 destinations. Every destination can belong to only one bank; dropping an existing assignment on another bank asks Move or Keep. Move retains the enabled state, Depth and Phase. Depth adjusts modulation amount from 0–100%; Phase shifts the pattern from 0–360°.
+- Drag a dotted knob label or handle into TARGETS. Each bank holds up to 16 destinations. Every destination can belong to only one bank; dropping an existing assignment on another bank asks Move or Keep. New assignments start enabled with 100% Depth and 0° Phase. Move retains the enabled state, Depth and Phase. Depth adjusts modulation amount from 0–100%; Phase shifts the pattern from 0–360°.
 
   The coloured dot bypasses an assignment, and the cross removes it. Scroll the rows or use the chevrons when needed.
 - The target !!! randomises assignments without duplicates or changes to the main controls or patterns. Stereo and Multi-Tap Time targets follow milliseconds or tempo divisions according to Sync. Bank controls and shared Gate timing/envelope controls are also assignable; bank-control modulation uses the previous block's evaluated samples to avoid circular dependencies.

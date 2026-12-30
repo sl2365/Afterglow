@@ -1,9 +1,11 @@
 #include "PluginEditor.h"
 #include "MidiLearnIcon.h"
 #include "ThemeBackdrop.h"
+#include "ContinuousKnobTravel.h"
 #include <BinaryData.h>
 #include <algorithm>
 #include <cmath>
+#include <optional>
 
 namespace
 {
@@ -67,6 +69,84 @@ constexpr std::array<const char*, 4> tapEnabledParameterIds
 {
     "tap1Enabled", "tap2Enabled", "tap3Enabled", "tap4Enabled"
 };
+
+// Apply after the native parameter attachment has installed its range.
+// Only change the editor's value/position mapping; keep the original legal
+// increments, actual parameter values, attachment, and host normalisation.
+void configureKnobTravel(dca::CentreDetentedSlider& slider,
+                         juce::AudioProcessorValueTreeState& parameters,
+                         const juce::String& parameterId)
+{
+    using namespace afterglow::knobTravel;
+    slider.getProperties().remove("afterglowTravelRemapped");
+    if (auto* parameter = parameters.getParameter(parameterId))
+    {
+        const auto& nativeRange = parameter->getNormalisableRange();
+        const auto original = slider.getNormalisableRange();
+        const double minimum = nativeRange.start;
+        const double maximum = nativeRange.end;
+        const double span = maximum - minimum;
+        const double interval = nativeRange.interval;
+        std::optional<DisplayCurve> curve;
+
+        if (parameterId == "ghostShift" && minimum < 0.0
+            && maximum == -minimum)
+        {
+            // The original cubic mapping expands the first 0.1 Hz on
+            // either side of zero. Preserve its fine resolution without
+            // adding a perceptible second dead band around the detent.
+            const double midpoint = nativeRange.convertFrom0to1(0.75f);
+            curve = DisplayCurve { makeOffsetPower(maximum, 0.1, midpoint,
+                                      2.0 * maximumStepTravel),
+                                   minimum, maximum, false, true };
+        }
+        else if (parameterId == "output" && minimum < 0.0 && maximum > 0.0)
+        {
+            // OUT has unequal negative and positive dB ranges. Retain zero
+            // at twelve o'clock without the old power curve's abrupt value
+            // movement when departing the minimum.
+            curve = DisplayCurve { {}, minimum, maximum, false, false, true };
+        }
+        else if (minimum >= 0.0 && interval > 0.0 && span > 0.0
+                 && interval / span < maximumStepTravel)
+        {
+            const double first = nativeRange.convertTo0to1(
+                static_cast<float>(minimum + interval));
+            const double last = 1.0 - nativeRange.convertTo0to1(
+                static_cast<float>(maximum - interval));
+            if (juce::jmax(first, last) > maximumStepTravel)
+            {
+                const bool reverse = last > first;
+                const double middle = nativeRange.convertFrom0to1(0.5f);
+                const double midpoint = reverse ? maximum - middle : middle - minimum;
+                const auto travel = parameterId == "freezeTime"
+                    ? makeOffsetLog(span, interval, midpoint)
+                    : makeOffsetPower(span, interval, midpoint);
+                curve = DisplayCurve { travel, minimum, maximum, reverse, false };
+            }
+        }
+
+        if (curve.has_value())
+        {
+            const auto mapping = *curve;
+            auto range = juce::NormalisableRange<double>(
+                minimum, maximum,
+                [mapping](double, double, double proportion)
+                { return mapping.fromPosition(proportion); },
+                [mapping](double, double, double value)
+                { return mapping.toPosition(value); },
+                [original](double, double, double value)
+                { return original.snapToLegalValue(value); });
+            range.interval = original.interval;
+            slider.setNormalisableRange(range);
+            slider.getProperties().set("afterglowTravelRemapped", true);
+            slider.getProperties().remove("animatedNormalised");
+        }
+    }
+
+    // The unmodified Template helper must see the final displayed range.
+    slider.configureBipolarDetent();
+}
 
 juce::String parameterHelp(const juce::String& title,
                            const juce::String& description)
@@ -2692,7 +2772,7 @@ private:
             slider.getProperties().set("midiLearnId", id);
         auto attachment = std::make_unique<SliderAttachment>(processor.parameters,
                                                               id, slider);
-        slider.configureBipolarDetent();
+        configureKnobTravel(slider, processor.parameters, id);
         return attachment;
     }
 
@@ -5507,7 +5587,7 @@ AfterglowAudioProcessorEditor::AfterglowAudioProcessorEditor(AfterglowAudioProce
     };
     echoOffsetAttachment = std::make_unique<SliderAttachment>(
         processor.parameters, "echoOffset", echoOffsetSlider);
-    echoOffsetSlider.configureBipolarDetent();
+    configureKnobTravel(echoOffsetSlider, processor.parameters, "echoOffset");
     echoOffsetSlider.onSavedStateReset = [this]
     {
         const auto saved = processor.getSavedParameterValue("echoOffset");
@@ -5810,7 +5890,7 @@ AfterglowAudioProcessorEditor::Dial* AfterglowAudioProcessorEditor::addDial(
     {
         dial->attachment = std::make_unique<SliderAttachment>(
             processor.parameters, id, dial->slider);
-        dial->slider.configureBipolarDetent();
+        configureKnobTravel(dial->slider, processor.parameters, id);
     }
     auto* control = dial.get();
     if (attachToParameter)
@@ -6199,10 +6279,15 @@ void AfterglowAudioProcessorEditor::updateAnimatedParameterDisplays()
     {
         const auto parameterId = dial->label.parameterIdProvider != nullptr
             ? dial->label.parameterIdProvider() : juce::String();
-        const auto value = animate && parameterId.isNotEmpty()
+        auto value = animate && parameterId.isNotEmpty()
             ? processor.getSequencerAnimatedNormalised(parameterId)
             : std::nullopt;
         auto& sliderProperties = dial->slider.getProperties();
+        if (value.has_value()
+            && static_cast<bool>(sliderProperties.getWithDefault("afterglowTravelRemapped", false)))
+            if (auto* parameter = processor.parameters.getParameter(dial->parameterId))
+                value = static_cast<float>(dial->slider.getNormalisableRange().convertTo0to1(
+                    parameter->getNormalisableRange().convertFrom0to1(*value)));
         if (value.has_value())
         {
             const bool changed = ! sliderProperties.contains("animatedNormalised")
@@ -7297,10 +7382,10 @@ void AfterglowAudioProcessorEditor::updateTimeControlState()
     rightTimeDial->parameterId = rightParameter;
     leftTimeDial->attachment = std::make_unique<SliderAttachment>(
         processor.parameters, leftParameter, leftTimeDial->slider);
-    leftTimeDial->slider.configureBipolarDetent();
+    configureKnobTravel(leftTimeDial->slider, processor.parameters, leftParameter);
     rightTimeDial->attachment = std::make_unique<SliderAttachment>(
         processor.parameters, rightParameter, rightTimeDial->slider);
-    rightTimeDial->slider.configureBipolarDetent();
+    configureKnobTravel(rightTimeDial->slider, processor.parameters, rightParameter);
 
     leftTimeDial->slider.setEnabled(true);
     rightTimeDial->slider.setEnabled(! linked);
@@ -7329,7 +7414,7 @@ void AfterglowAudioProcessorEditor::updateTimeControlState()
             tapSync ? tapDivisionParameterIds[tap]
                     : tapTimeParameterIds[tap],
             tapTimeDials[tap]->slider);
-        tapTimeDials[tap]->slider.configureBipolarDetent();
+        configureKnobTravel(tapTimeDials[tap]->slider, processor.parameters, tapTimeDials[tap]->parameterId);
         tapTimeDials[tap]->help = tapSync
             ? "Tap " + juce::String(static_cast<int>(tap) + 1)
                 + " tempo-synchronised note division. Global Sync preserves its stored millisecond value."
@@ -7533,7 +7618,7 @@ void AfterglowAudioProcessorEditor::updateModeControlState()
         dial->slider.setDoubleClickReturnValue(true, defaultValue);
         dial->attachment = std::make_unique<SliderAttachment>(
             processor.parameters, parameterId, dial->slider);
-        dial->slider.configureBipolarDetent();
+        configureKnobTravel(dial->slider, processor.parameters, parameterId);
         dial->slider.setEnabled(true);
         dial->label.setEnabled(true);
     };
@@ -7615,7 +7700,7 @@ void AfterglowAudioProcessorEditor::updateModeControlState()
             pitchShiftDial->slider.setDoubleClickReturnValue(true, 4.0);
             pitchShiftDial->attachment = std::make_unique<SliderAttachment>(
                 processor.parameters, "twinTapeSpeed1", pitchShiftDial->slider);
-            pitchShiftDial->slider.configureBipolarDetent();
+            configureKnobTravel(pitchShiftDial->slider, processor.parameters, pitchShiftDial->parameterId);
 
             pitchDetuneDial->label.setText("TAPE II", juce::dontSendNotification);
             pitchDetuneDial->parameterId = "twinTapeSpeed2";
@@ -7623,7 +7708,7 @@ void AfterglowAudioProcessorEditor::updateModeControlState()
             pitchDetuneDial->slider.setDoubleClickReturnValue(true, 4.0);
             pitchDetuneDial->attachment = std::make_unique<SliderAttachment>(
                 processor.parameters, "twinTapeSpeed2", pitchDetuneDial->slider);
-            pitchDetuneDial->slider.configureBipolarDetent();
+            configureKnobTravel(pitchDetuneDial->slider, processor.parameters, pitchDetuneDial->parameterId);
         }
         else if (phaserEnabled)
         {
@@ -7633,7 +7718,7 @@ void AfterglowAudioProcessorEditor::updateModeControlState()
             pitchShiftDial->slider.setDoubleClickReturnValue(true, 30.0);
             pitchShiftDial->attachment = std::make_unique<SliderAttachment>(
                 processor.parameters, "phaserResonance", pitchShiftDial->slider);
-            pitchShiftDial->slider.configureBipolarDetent();
+            configureKnobTravel(pitchShiftDial->slider, processor.parameters, pitchShiftDial->parameterId);
 
             pitchDetuneDial->label.setText("STAGE", juce::dontSendNotification);
             pitchDetuneDial->parameterId = "phaserStages";
@@ -7641,7 +7726,7 @@ void AfterglowAudioProcessorEditor::updateModeControlState()
             pitchDetuneDial->slider.setDoubleClickReturnValue(true, 12.0);
             pitchDetuneDial->attachment = std::make_unique<SliderAttachment>(
                 processor.parameters, "phaserStages", pitchDetuneDial->slider);
-            pitchDetuneDial->slider.configureBipolarDetent();
+            configureKnobTravel(pitchDetuneDial->slider, processor.parameters, pitchDetuneDial->parameterId);
         }
         else if (ghostEnabled)
         {
@@ -7651,7 +7736,7 @@ void AfterglowAudioProcessorEditor::updateModeControlState()
             pitchShiftDial->slider.setDoubleClickReturnValue(true, 0.0);
             pitchShiftDial->attachment = std::make_unique<SliderAttachment>(
                 processor.parameters, "ghostShift", pitchShiftDial->slider);
-            pitchShiftDial->slider.configureBipolarDetent();
+            configureKnobTravel(pitchShiftDial->slider, processor.parameters, pitchShiftDial->parameterId);
 
             pitchDetuneDial->label.setText("DETUNE", juce::dontSendNotification);
             pitchDetuneDial->parameterId = "ghostDetune";
@@ -7659,7 +7744,7 @@ void AfterglowAudioProcessorEditor::updateModeControlState()
             pitchDetuneDial->slider.setDoubleClickReturnValue(true, 14.0);
             pitchDetuneDial->attachment = std::make_unique<SliderAttachment>(
                 processor.parameters, "ghostDetune", pitchDetuneDial->slider);
-            pitchDetuneDial->slider.configureBipolarDetent();
+            configureKnobTravel(pitchDetuneDial->slider, processor.parameters, pitchDetuneDial->parameterId);
         }
         else
         {
@@ -7669,7 +7754,7 @@ void AfterglowAudioProcessorEditor::updateModeControlState()
             pitchShiftDial->slider.setDoubleClickReturnValue(true, 0.0);
             pitchShiftDial->attachment = std::make_unique<SliderAttachment>(
                 processor.parameters, "pitchShift", pitchShiftDial->slider);
-            pitchShiftDial->slider.configureBipolarDetent();
+            configureKnobTravel(pitchShiftDial->slider, processor.parameters, pitchShiftDial->parameterId);
 
             pitchDetuneDial->label.setText("DETUNE", juce::dontSendNotification);
             pitchDetuneDial->parameterId = "pitchDetune";
@@ -7677,7 +7762,7 @@ void AfterglowAudioProcessorEditor::updateModeControlState()
             pitchDetuneDial->slider.setDoubleClickReturnValue(true, 0.0);
             pitchDetuneDial->attachment = std::make_unique<SliderAttachment>(
                 processor.parameters, "pitchDetune", pitchDetuneDial->slider);
-            pitchDetuneDial->slider.configureBipolarDetent();
+            configureKnobTravel(pitchDetuneDial->slider, processor.parameters, pitchDetuneDial->parameterId);
         }
 
         const bool pitchPanelEnabled = pitchEnabled || phaserEnabled
