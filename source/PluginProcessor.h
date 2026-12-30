@@ -102,7 +102,7 @@ public:
 
 private:
     static afterglowTheme::SharedThemeStore& sharedTheme();
-    static constexpr int stateSchemaVersion = 46;
+    static constexpr int stateSchemaVersion = 47;
     static constexpr int delayChannelCount = 2;
     static constexpr int delayModeCount = 22;
     static constexpr int distortionTypeCount = 17;
@@ -157,6 +157,10 @@ private:
         std::atomic<float>* link = nullptr;
         std::atomic<float>* syncL = nullptr;
         std::atomic<float>* syncR = nullptr;
+        std::atomic<float>* timingFamilyL = nullptr;
+        std::atomic<float>* timingFamilyR = nullptr;
+        std::atomic<float>* timingFamilyMulti = nullptr;
+        std::atomic<float>* duckExternal = nullptr;
         std::atomic<float>* pingPong = nullptr;
         std::atomic<float>* delayStyle = nullptr;
         std::atomic<float>* divisionL = nullptr;

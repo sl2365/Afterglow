@@ -1,3 +1,4 @@
+#include "AfterglowTimingFamilies.h"
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 #include "InterfaceStateLogic.h"
@@ -411,6 +412,7 @@ float applyRegenerativeFeedbackColour(float sample, float feedback) noexcept
 
 AfterglowAudioProcessor::AfterglowAudioProcessor()
     : AudioProcessor(BusesProperties().withInput("Input", juce::AudioChannelSet::stereo(), true)
+                                       .withInput("Sidechain", juce::AudioChannelSet::stereo(), false)
                                        .withOutput("Output", juce::AudioChannelSet::stereo(), true)),
       parameters(*this, nullptr, "AfterglowParameters", createParameterLayout())
 {
@@ -497,6 +499,13 @@ void AfterglowAudioProcessor::loadDefaultInterfacePreferences()
 
 namespace
 {
+int timingModeActionGroup(const juce::String& id)
+{
+    if (id == "timingModeActionL") return 0;
+    if (id == "timingModeActionR") return 1;
+    if (id == "timingModeActionMulti") return 2;
+    return -1;
+}
 bool isSequencerNudge(const juce::String& id)
 {
     return afterglow::sequencer::baseId(id) == "sequencerStepNudge" || id == "sequencerGateNudge";
@@ -507,7 +516,7 @@ bool AfterglowAudioProcessor::isMidiLearnTarget(const juce::String& id) const
 {
     if (afterglow::sequencer::isTargetAssignmentId(id)) return false;
     return afterglow::sequencer::baseId(id) == "sequencerWaveformAction" || afterglow::sequencer::baseId(id) == "sequencerUserWaveformAction"
-        || isSequencerNudge(id) || parameters.getParameter(id) != nullptr;
+        || isSequencerNudge(id) || timingModeActionGroup(id) >= 0 || parameters.getParameter(id) != nullptr;
 }
 
 // Called only on the message thread, by either the editor arrows or MIDI.
@@ -601,6 +610,23 @@ bool AfterglowAudioProcessor::selectUserSequence(const juce::File& file, bool fo
 void AfterglowAudioProcessor::dispatchMidiValue(const juce::String& id, int value)
 {
     if (afterglow::sequencer::isTargetAssignmentId(id)) return;
+    if (const int group = timingModeActionGroup(id); group >= 0)
+    {
+        const char* syncIds[] { "syncL", "syncR", "multiTapSync" };
+        const char* familyIds[] { "timingFamilyL", "timingFamilyR", "timingFamilyMulti" };
+        const int mode = dca::interfaceState::ccIndex(value, 5);
+        const auto set = [this](const char* parameterId, float actual)
+        {
+            if (auto* p = parameters.getParameter(parameterId))
+            {
+                const auto normalised = p->convertTo0to1(actual);
+                if (p->getValue() != normalised) p->setValueNotifyingHost(normalised);
+            }
+        };
+        if (mode > 0) set(familyIds[group], static_cast<float>(mode-1));
+        set(syncIds[group], mode > 0 ? 1.0f : 0.0f);
+        return;
+    }
     const int bank = afterglow::sequencer::bankForId(id);
     const auto base = afterglow::sequencer::baseId(id);
     if (base == "sequencerWaveformAction") { selectWaveform(dca::interfaceState::ccIndex(value, 14), false, bank); return; }
@@ -924,7 +950,7 @@ juce::Result AfterglowAudioProcessor::completeCompatibleState(juce::ValueTree& s
             if (schema >= 39 && schema <= 41) return 53;
             if (schema == 42 || schema == 43) return 55;
             if (schema == 44 || schema == 45) return 69;
-            if (schema == stateSchemaVersion) return static_cast<int>(targets.size());
+            if (schema == 46 || schema == stateSchemaVersion) return static_cast<int>(targets.size());
             return -1; // Unverified pre-release / schema-less target catalogue.
         },
         isTargetAssignmentId, targetParameterId, juce::Identifier("editorZoomPercent"), hostState);
@@ -1499,6 +1525,12 @@ juce::AudioProcessorValueTreeState::ParameterLayout AfterglowAudioProcessor::cre
     layout.push_back(std::make_unique<APF>(juce::ParameterID(ParameterIds::cycleOverlap, 1), "Cycle Overlap", juce::NormalisableRange<float>(0.0f, 50.0f, 0.1f), 10.0f, percentageAttributes));
     layout.push_back(std::make_unique<APF>(juce::ParameterID(ParameterIds::cyclePan, 1), "Cycle Pan", juce::NormalisableRange<float>(-100.0f, 100.0f, 0.1f), 0.0f, percentageAttributes));
 
+    const juce::StringArray families { "Sync", "Straight", "Dotted", "Triplets" };
+    layout.push_back(std::make_unique<APC>(juce::ParameterID("timingFamilyL", 1), "Left Timing Family", families, 0));
+    layout.push_back(std::make_unique<APC>(juce::ParameterID("timingFamilyR", 1), "Right Timing Family", families, 0));
+    layout.push_back(std::make_unique<APC>(juce::ParameterID("timingFamilyMulti", 1), "Multi Timing Family", families, 0));
+    layout.push_back(std::make_unique<APB>(juce::ParameterID("duckExternal", 1), "External Sidechain Ducking", false));
+
     return { layout.begin(), layout.end() };
 }
 
@@ -1511,6 +1543,10 @@ void AfterglowAudioProcessor::bindParameterPointers()
         return value;
     };
 
+    raw.timingFamilyL = bind("timingFamilyL");
+    raw.timingFamilyR = bind("timingFamilyR");
+    raw.timingFamilyMulti = bind("timingFamilyMulti");
+    raw.duckExternal = bind("duckExternal");
     raw.timeL = bind(ParameterIds::timeL);
     raw.timeR = bind(ParameterIds::timeR);
     raw.echoOffset = bind(ParameterIds::echoOffset);
@@ -2397,7 +2433,11 @@ bool AfterglowAudioProcessor::isBusesLayoutSupported(const BusesLayout& layouts)
     const auto output = layouts.getMainOutputChannelSet();
     const bool supportedOutput = output == juce::AudioChannelSet::mono()
                               || output == juce::AudioChannelSet::stereo();
-    return supportedOutput && input == output;
+    const auto sidechain = layouts.getChannelSet(true, 1);
+    const bool supportedSidechain = sidechain.isDisabled()
+        || sidechain == juce::AudioChannelSet::mono()
+        || sidechain == juce::AudioChannelSet::stereo();
+    return supportedOutput && input == output && supportedSidechain;
 }
 
 void AfterglowAudioProcessor::initialiseSmoother(LinearSmoother& smoother, float value)
@@ -2496,9 +2536,8 @@ void AfterglowAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlo
         float tapMs = load(raw.tapTime[tap]);
         if (initialMultiTapSync)
         {
-            const int division = juce::jlimit(
-                0, static_cast<int>(tempoDivisionBeats.size()) - 1,
-                static_cast<int>(std::lround(load(raw.tapDivision[tap]))));
+            const int division = afterglow::timing::catalogue(juce::roundToInt(load(raw.timingFamilyMulti)))
+                .nearest(load(raw.tapDivision[tap]));
             tapMs = 500.0f
                   * tempoDivisionBeats[static_cast<size_t>(division)];
         }
@@ -3806,11 +3845,19 @@ void AfterglowAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
     captureMidiCC(midi);
 
     const int sampleCount = buffer.getNumSamples();
-    const int hostChannelCount = buffer.getNumChannels();
-    const int activeChannelCount = juce::jmin(delayChannelCount, hostChannelCount);
-
-    for (int channel = activeChannelCount; channel < hostChannelCount; ++channel)
-        buffer.clear(channel, 0, sampleCount);
+    auto mainOutput = getBusBuffer(buffer, false, 0);
+    const int activeChannelCount = juce::jmin(delayChannelCount, mainOutput.getNumChannels());
+    // Read only the auxiliary input; do not process or clear it as an output.
+    const bool externalDuck = load(raw.duckExternal) >= 0.5f;
+    const float* sideL = nullptr;
+    const float* sideR = nullptr;
+    if (externalDuck && getChannelCountOfBus(true, 1) > 0
+        && buffer.getNumChannels() >= getTotalNumInputChannels())
+    {
+        const auto sidechain = getBusBuffer(buffer, true, 1);
+        if (sidechain.getNumChannels() > 0) sideL = sidechain.getReadPointer(0);
+        if (sidechain.getNumChannels() > 1) sideR = sidechain.getReadPointer(1);
+    }
 
     if (sampleCount <= 0 || activeChannelCount <= 0 || delayBuffer.getNumSamples() < 8)
         return;
@@ -4086,9 +4133,25 @@ void AfterglowAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
             if (std::isfinite(*hostBpm) && *hostBpm > 0.0)
                 bpm = juce::jlimit(10.0, 1000.0, *hostBpm);
 
-    const auto sequencedWithValueParameter =
-        [this, &frames](int target, const std::atomic<float>* parameter, juce::RangedAudioParameter* valueParameter)
-    { return applySequencerFrames(target, load(parameter), frames, valueParameter); };
+    const auto sequencedDivision = [this, &frames](int target, const std::atomic<float>* parameter,
+                                juce::RangedAudioParameter* valueParameter, int family)
+    {
+        if (family == 0)
+            return juce::jlimit(0, static_cast<int>(tempoDivisionBeats.size()) - 1,
+                static_cast<int>(std::lround(applySequencerFrames(target, load(parameter), frames, valueParameter))));
+        const auto list = afterglow::timing::catalogue(family);
+        const auto base = static_cast<float>(list.toPosition(load(parameter)));
+        const float value = afterglow::sequencer::combineModulation(base, frames, target);
+        const int chosen = list.fromPosition(value);
+        bool assigned = false;
+        for (const auto& frame : frames) assigned = assigned || frame[static_cast<size_t>(target)].assigned;
+        sequencerAnimatedNormalised[static_cast<size_t>(target - 1)].store(
+            assigned ? valueParameter->convertTo0to1(static_cast<float>(chosen)) : -1.0f, std::memory_order_relaxed);
+        return chosen;
+    };
+    const int familyL = juce::roundToInt(load(raw.timingFamilyL));
+    const int familyR = juce::roundToInt(load(raw.timingFamilyR));
+    const int familyMulti = juce::roundToInt(load(raw.timingFamilyMulti));
 
     float leftMs = sequenced(1, raw.timeL);
     float rightMs = timesLinked ? leftMs : sequenced(2, raw.timeR);
@@ -4097,11 +4160,7 @@ void AfterglowAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
     {
         if (leftSynced)
         {
-            const auto modulatedLeftDivision = sequencedWithValueParameter(
-                1, raw.divisionL, sequencerTimeDivisionParameters[0]);
-            const auto leftIndex = juce::jlimit(
-                0, static_cast<int>(tempoDivisionBeats.size()) - 1,
-                static_cast<int>(std::lround(modulatedLeftDivision)));
+            const auto leftIndex = sequencedDivision(1, raw.divisionL, sequencerTimeDivisionParameters[0], familyL);
             leftMs = static_cast<float>((60000.0 / bpm)
                                         * tempoDivisionBeats[static_cast<size_t>(leftIndex)]);
         }
@@ -4112,10 +4171,7 @@ void AfterglowAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
         }
         else if (rightSynced)
         {
-            const auto rightIndex = juce::jlimit(
-                0, static_cast<int>(tempoDivisionBeats.size()) - 1,
-                static_cast<int>(std::lround(sequencedWithValueParameter(
-                    2, raw.divisionR, sequencerTimeDivisionParameters[1]))));
+            const auto rightIndex = sequencedDivision(2, raw.divisionR, sequencerTimeDivisionParameters[1], familyR);
             rightMs = static_cast<float>((60000.0 / bpm)
                                          * tempoDivisionBeats[static_cast<size_t>(rightIndex)]);
         }
@@ -4146,11 +4202,8 @@ void AfterglowAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
         float tapMs = sequenced(tapTarget, raw.tapTime[tap]);
         if (multiTapSynced)
         {
-            const int division = juce::jlimit(
-                0, static_cast<int>(tempoDivisionBeats.size()) - 1,
-                static_cast<int>(std::lround(sequencedWithValueParameter(
-                    tapTarget, raw.tapDivision[tap],
-                    sequencerTimeDivisionParameters[2 + tap]))));
+            const int division = sequencedDivision(tapTarget, raw.tapDivision[tap],
+                sequencerTimeDivisionParameters[2 + tap], familyMulti);
             tapMs = static_cast<float>((60000.0 / bpm)
                 * tempoDivisionBeats[static_cast<size_t>(division)]);
         }
@@ -4702,8 +4755,8 @@ void AfterglowAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
         180.0f, currentSampleRate);
     float* output[delayChannelCount]
     {
-        buffer.getWritePointer(0),
-        activeChannelCount > 1 ? buffer.getWritePointer(1) : nullptr
+        mainOutput.getWritePointer(0),
+        activeChannelCount > 1 ? mainOutput.getWritePointer(1) : nullptr
     };
     const int selectedDistortionType = juce::jlimit(
         0, distortionTypeCount - 1,
@@ -4758,7 +4811,10 @@ void AfterglowAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
         const float duckAmount = duckAmountValue.getNextValue();
         const float duckAttackCoefficient = duckAttackCoefficientValue.getNextValue();
         const float duckReleaseCoefficient = duckReleaseCoefficientValue.getNextValue();
-        const float duckDetector = juce::jmax(std::abs(inputL), std::abs(inputR));
+        const float duckDetector = externalDuck
+            ? juce::jmax(sideL != nullptr ? std::abs(sanitiseSample(sideL[sample], 64.0f)) : 0.0f,
+                         sideR != nullptr ? std::abs(sanitiseSample(sideR[sample], 64.0f)) : 0.0f)
+            : juce::jmax(std::abs(inputL), std::abs(inputR));
         const float duckCoefficient = duckDetector > duckEnvelope
                                     ? duckAttackCoefficient
                                     : duckReleaseCoefficient;

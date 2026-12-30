@@ -1,3 +1,4 @@
+#include "AfterglowTimingFamilies.h"
 #include "PluginEditor.h"
 #include "MidiLearnIcon.h"
 #include "ThemeBackdrop.h"
@@ -146,6 +147,114 @@ void configureKnobTravel(dca::CentreDetentedSlider& slider,
 
     // The unmodified Template helper must see the final displayed range.
     slider.configureBipolarDetent();
+}
+
+// Map legal family ordinals evenly over the existing choice parameter. The
+// attachment still reads/writes the released note indices, not new indices.
+void configureTimingTravel(dca::CentreDetentedSlider& slider,
+                           juce::AudioProcessorValueTreeState& parameters,
+                           const juce::String& parameterId, int mode)
+{
+    configureKnobTravel(slider, parameters, parameterId);
+    if (mode < 2) return;
+    const auto list = afterglow::timing::catalogue(mode - 1);
+    auto range = juce::NormalisableRange<double>(0.0, 20.0,
+        [list](double, double, double position) { return static_cast<double>(list.fromPosition(position)); },
+        [list](double, double, double value) { return list.toPosition(value); },
+        [list](double, double, double value) { return static_cast<double>(list.nearest(value)); });
+    slider.setNormalisableRange(range);
+    slider.getProperties().set("afterglowTravelRemapped", true);
+    if (auto* raw = parameters.getRawParameterValue(parameterId))
+        slider.setValue(list.nearest(raw->load()), juce::dontSendNotification);
+}
+
+// Horizontal chain ends, with a separate floating centre link.
+void drawLinkGlyph(juce::Graphics& g, juce::Rectangle<float> bounds, bool linked)
+{
+    const auto c = bounds.getCentre();
+    const float scale = juce::jmin(bounds.getWidth(), bounds.getHeight()) / 18.0f;
+    juce::Path sides;
+    sides.startNewSubPath(c.x - 2.5f * scale, c.y - 3.8f * scale);
+    sides.lineTo(c.x - 4.0f * scale, c.y - 3.8f * scale);
+    sides.cubicTo(c.x - 8.5f * scale, c.y - 3.8f * scale,
+                  c.x - 8.5f * scale, c.y + 3.8f * scale,
+                  c.x - 4.0f * scale, c.y + 3.8f * scale);
+    sides.lineTo(c.x - 2.5f * scale, c.y + 3.8f * scale);
+    sides.startNewSubPath(c.x + 2.5f * scale, c.y - 3.8f * scale);
+    sides.lineTo(c.x + 4.0f * scale, c.y - 3.8f * scale);
+    sides.cubicTo(c.x + 8.5f * scale, c.y - 3.8f * scale,
+                  c.x + 8.5f * scale, c.y + 3.8f * scale,
+                  c.x + 4.0f * scale, c.y + 3.8f * scale);
+    sides.lineTo(c.x + 2.5f * scale, c.y + 3.8f * scale);
+    g.strokePath(sides, juce::PathStrokeType(1.6f * scale,
+        juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    if (linked)
+    {
+        juce::Path middle;
+        middle.startNewSubPath(c.x - 2.0f * scale, c.y);
+        middle.lineTo(c.x + 2.0f * scale, c.y);
+        g.strokePath(middle, juce::PathStrokeType(1.6f * scale,
+            juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    }
+}
+
+// Exact Dusk v1.33.12 Filter Swap path, at its original design-pixel size.
+void drawSwapFiltersGlyph(juce::Graphics& g, juce::Rectangle<float> bounds)
+{
+    // Two opposing horizontal arrows, in the shared monochrome ink.
+    const auto c = bounds.getCentre();
+    juce::Path arrows;
+    arrows.startNewSubPath(c.x - 7.0f, c.y - 3.5f);
+    arrows.lineTo(c.x + 7.0f, c.y - 3.5f);
+    arrows.startNewSubPath(c.x + 3.5f, c.y - 7.0f);
+    arrows.lineTo(c.x + 7.0f, c.y - 3.5f);
+    arrows.lineTo(c.x + 3.5f, c.y);
+    arrows.startNewSubPath(c.x + 7.0f, c.y + 3.5f);
+    arrows.lineTo(c.x - 7.0f, c.y + 3.5f);
+    arrows.startNewSubPath(c.x - 3.5f, c.y);
+    arrows.lineTo(c.x - 7.0f, c.y + 3.5f);
+    arrows.lineTo(c.x - 3.5f, c.y + 7.0f);
+    g.strokePath(arrows, juce::PathStrokeType(1.5f,
+        juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+}
+
+// Shared SC-style circular button, used for text or a compact icon.
+void paintCircularButton(juce::Graphics& g, juce::ToggleButton& button,
+                         bool active, bool enabled, bool highlighted, bool down,
+                         bool rangeLink, bool swapIcon)
+{
+    auto& lf = button.getLookAndFeel();
+    const auto bounds = button.getLocalBounds().toFloat();
+    const auto circle = bounds.reduced(0.5f);
+    auto fill = afterglowTheme::ink(lf, active && enabled
+        ? juce::Colour(0xff47432c) : juce::Colour(0xff242a30));
+    if (highlighted && enabled) fill = fill.brighter(0.10f);
+    if (down && enabled) fill = fill.darker(0.15f);
+    g.setColour(fill);
+    g.fillEllipse(circle);
+    g.setColour(afterglowTheme::ink(lf, active && enabled
+        ? knobIndicatorColour : (highlighted ? knobLabelColour : juce::Colour(0xff59616a))));
+    g.drawEllipse(circle, 1.0f);
+    g.setColour(afterglowTheme::ink(lf, enabled
+        ? (active ? knobIndicatorColour : knobValueColour)
+        : knobLabelColour).withAlpha(enabled ? 1.0f : 0.5f));
+    if (rangeLink)
+        drawLinkGlyph(g, bounds.reduced(2.5f), active);
+    else if (swapIcon)
+    {
+        // Keep Dusk's exact coordinates and inset the complete path uniformly.
+        const auto c = bounds.getCentre();
+        g.saveState();
+        g.addTransform(juce::AffineTransform::translation(-c.x, -c.y).scaled(0.70f).translated(c.x, c.y));
+        drawSwapFiltersGlyph(g, bounds);
+        g.restoreState();
+    }
+    else
+    {
+        g.setFont(juce::Font(juce::FontOptions(8.0f, juce::Font::bold)));
+        g.drawFittedText(button.getButtonText(), button.getLocalBounds().reduced(1),
+                         juce::Justification::centred, 1);
+    }
 }
 
 juce::String parameterHelp(const juce::String& title,
@@ -1779,7 +1888,7 @@ public:
             firstVisibleRow = 0;
             repaint();
             if (showHelp != nullptr)
-                showHelp("RANDOMISE TARGETS\nTarget assignments, enabled states and individual Depths were randomised using unassigned parameters.");
+                showHelp("RANDOMISE TARGETS | Target assignments, enabled states and individual Depths were randomised using unassigned parameters.");
         }
 
         juce::Rectangle<int> randomButtonBounds() const
@@ -2030,6 +2139,7 @@ public:
                               &gateNudgeLeft, &gateNudgeRight })
             button->getProperties().set("compactPresetArrow", true);
         rangeLinkButton.setButtonText({});
+        rangeLinkButton.setMouseCursor(juce::MouseCursor::PointingHandCursor);
         rangeLinkButton.setClickingTogglesState(true);
         rangeLinkButton.getProperties().set("rangeLinkIcon", true);
         rangeLinkButton.getProperties().set("yellowActive", true);
@@ -2522,7 +2632,7 @@ public:
         // Gate knob coordinates; fit five 14 px rows in the same header.
         constexpr std::array<int, afterglow::sequencer::gateModeCount> gateModeDisplayOrder { 0, 1, 4, 2, 3 };
         for (std::size_t i = 0; i < gateModeDisplayOrder.size(); ++i)
-            gateModeButtons[static_cast<std::size_t>(gateModeDisplayOrder[i])].setBounds(586, 9 + static_cast<int>(i) * 14, 68, 14);
+            dca::compactRadio::setCompactRowBounds(gateModeButtons[static_cast<std::size_t>(gateModeDisplayOrder[i])], 586, 9 + static_cast<int>(i) * 14, 68, 14);
         bipolarButton.setBounds(12, 88, 118, 24);
         // Anchor every polarity caption to the centred UNIPOLAR + layout.
         // The LED and text origin must not move as the mode changes.
@@ -2936,7 +3046,7 @@ private:
     dca::compactRadio::LedLabelToggle animateButton;
     std::array<dca::compactRadio::LedLabelToggle, afterglow::sequencer::gateModeCount> gateModeButtons;
     std::array<dca::compactRadio::LedLabelToggle, 3> bankButtons, bankPowerButtons;
-    juce::ToggleButton rangeLinkButton;
+    CircularTextToggle rangeLinkButton;
     juce::uint32 lastUserRefresh = 0;
     int displayedWaveform = -1;
     juce::File displayedUserSequence;
@@ -3006,6 +3116,9 @@ public:
         {
             if (id.isEmpty() || !component.isShowing() || !component.isEnabled()
                 || !editor.processor.isMidiLearnTarget(id)) return;
+            const int hitHeight = static_cast<int>(component.getProperties().getWithDefault("compactRadioHitHeight", local.getHeight()));
+            if (hitHeight < local.getHeight())
+                local = juce::Rectangle<int>(local.getWidth(), hitHeight).withCentre(local.getCentre());
             auto b = getLocalArea(&component, local).toFloat();
             if (b.isEmpty()) return;
             for (auto& t : next)
@@ -3038,6 +3151,8 @@ public:
                         }
                         add(*child, id, b, rotary);
                     }
+                    else if (dynamic_cast<CircularTextToggle*>(child) != nullptr)
+                        add(*child, id, child->getLocalBounds(), true);
                     else if (static_cast<bool>(child->getProperties().getWithDefault("sequencerBankPower", false)))
                         add(*child, id, juce::Rectangle<int>(8, 8).withCentre(child->getLocalBounds().getCentre()), true);
                     else add(*child, id, child->getLocalBounds(), false);
@@ -3057,8 +3172,6 @@ public:
                     const auto diameter = juce::jmin(size, juce::roundToInt(size * 0.8f + 7.0f));
                     local = juce::Rectangle<int>(diameter, diameter).withCentre(bounds.getCentre());
                 }
-            if (id == "link") local.setRight(local.getRight() - 2);
-            if (id == "pingPong") local.setLeft(local.getX() + 2);
             add(component, id, local, circle);
         };
         for (const auto& dial : editor.dials)
@@ -3074,13 +3187,24 @@ public:
                   "Freeze Mode");
         addEffect(editor.freezeSyncButton, "freezeSync",
                   "Freeze Sync");
-        addEffect(editor.linkButton, "link", "Link L/R");
-        addEffect(editor.syncLeftButton, "syncL", "Left Tempo Sync");
-        addEffect(editor.syncRightButton, "syncR", "Right Tempo Sync");
-        addEffect(editor.pingPongButton, "pingPong", "Ping-Pong");
+        addEffect(editor.linkButton, "link", "Link L/R", true);
+        const char* timingActions[] { "timingModeActionL", "timingModeActionR", "timingModeActionMulti" };
+        const char* legacySync[] { "syncL", "syncR", "multiTapSync" };
+        const auto timingLearnId = [&](size_t group)
+        {
+            // Keep older CC assignments visible and clearable; new learning
+            // controls all five modes through the composite timing action.
+            return editor.processor.getMidiLearnCC(timingActions[group]) < 0
+                && editor.processor.getMidiLearnCC(legacySync[group]) >= 0
+                ? legacySync[group] : timingActions[group];
+        };
+        for (size_t channel = 0; channel < editor.timingRadioButtons.size(); ++channel)
+            for (auto& button : editor.timingRadioButtons[channel])
+                addEffect(button, timingLearnId(channel), "Timing");
+        addEffect(editor.externalDuckButton, "duckExternal", "External Sidechain", true);
+        addEffect(editor.pingPongButton, "pingPong", "Ping-Pong", true);
         addEffect(editor.multiTapButton, "multiTap", "Multi-Tap");
-        addEffect(editor.multiTapSyncButton, "multiTapSync",
-                  "Multi-Tap Sync");
+        addEffect(editor.multiTimingBox, timingLearnId(2), "Multi Timing");
         for (size_t tap = 0; tap < multiTapCount; ++tap)
             addEffect(editor.tapEnableButtons[tap],
                       tapEnabledParameterIds[tap],
@@ -3429,6 +3553,16 @@ void AfterglowAudioProcessorEditor::LookAndFeel::drawComboBoxTextWhenNothingSele
 
 void AfterglowAudioProcessorEditor::LookAndFeel::drawLabel(juce::Graphics& g, juce::Label& label)
 {
+    if (static_cast<bool>(label.getProperties().getWithDefault("informationStrip", false)))
+    {
+        g.fillAll(label.findColour(juce::Label::backgroundColourId));
+        g.setColour(label.findColour(juce::Label::textColourId));
+        g.setFont(label.getFont());
+        const auto text = label.getText().replaceCharacters("\r\n", "  ").trim();
+        g.drawFittedText(text, label.getLocalBounds().reduced(2, 0),
+                         juce::Justification::centredLeft, 2, label.getMinimumHorizontalScale());
+        return;
+    }
     if (! sequencerDimmed(label) || label.isBeingEdited())
     {
         juce::LookAndFeel_V4::drawLabel(g, label);
@@ -3775,8 +3909,15 @@ void AfterglowAudioProcessorEditor::LookAndFeel::drawSequencerToggleButton(
     if (shouldDrawButtonAsDown)
         activeColour = activeColour.darker(0.15f);
 
+    if (rangeLinkIcon)
+    {
+        paintCircularButton(g, button, active, enabled, shouldDrawButtonAsHighlighted,
+                            shouldDrawButtonAsDown, true, false);
+        return;
+    }
+
     if (snowflakeIcon || listIcon || themeGearIcon || presetArrowDirection != 0
-        || saveIcon || saveAsIcon || folderIcon || rangeLinkIcon
+        || saveIcon || saveAsIcon || folderIcon
         || randomIcon || mixLockIcon || standardTextButton || midiIcon)
     {
         const auto buttonBounds = bounds.reduced(0.5f);
@@ -3833,30 +3974,6 @@ void AfterglowAudioProcessorEditor::LookAndFeel::drawSequencerToggleButton(
                                  ? button.getLocalBounds().withTrimmedLeft(16)
                                  : button.getLocalBounds()).reduced(5, 2),
                              juce::Justification::centred, 1);
-        }
-        else if (rangeLinkIcon)
-        {
-            const auto centre = bounds.getCentre();
-            const float iconScale = static_cast<bool>(
-                button.getProperties().getWithDefault(
-                    "compactRangeLink", false)) ? 0.75f : 1.0f;
-            const auto upper = juce::Rectangle<float>(
-                10.0f * iconScale, 7.0f * iconScale)
-                .withCentre(centre.translated(-3.5f * iconScale,
-                                              -2.5f * iconScale));
-            const auto lower = juce::Rectangle<float>(
-                10.0f * iconScale, 7.0f * iconScale)
-                .withCentre(centre.translated(3.5f * iconScale,
-                                              2.5f * iconScale));
-            g.drawRoundedRectangle(upper, 3.0f * iconScale,
-                                   1.4f * iconScale);
-            g.drawRoundedRectangle(lower, 3.0f * iconScale,
-                                   1.4f * iconScale);
-            g.drawLine(centre.x - 2.0f * iconScale,
-                       centre.y - 1.5f * iconScale,
-                       centre.x + 2.0f * iconScale,
-                       centre.y + 1.5f * iconScale,
-                       1.4f * iconScale);
         }
         else if (snowflakeIcon)
         {
@@ -3992,7 +4109,7 @@ void AfterglowAudioProcessorEditor::LookAndFeel::drawSequencerToggleButton(
     if (active && enabled)
     {
         g.setColour(activeColour.withAlpha(0.20f));
-        g.fillEllipse(ledBounds.expanded(3.0f));
+        g.fillEllipse(dca::compactRadio::glowBounds(ledBounds, bounds));
     }
 
     if (statusLedOnly)
@@ -4087,6 +4204,10 @@ void AfterglowAudioProcessorEditor::LookAndFeel::drawToggleButton(
         button.getProperties().getWithDefault("saveAsIcon", false));
     const bool folderIcon = static_cast<bool>(
         button.getProperties().getWithDefault("folderIcon", false));
+    const bool swapFiltersIcon = static_cast<bool>(
+        button.getProperties().getWithDefault("swapFiltersIcon", false));
+    const bool circularTextButton = static_cast<bool>(
+        button.getProperties().getWithDefault("circularTextButton", false));
     const bool rangeLinkIcon = static_cast<bool>(
         button.getProperties().getWithDefault("rangeLinkIcon", false));
     const bool randomIcon = static_cast<bool>(
@@ -4145,7 +4266,7 @@ void AfterglowAudioProcessorEditor::LookAndFeel::drawToggleButton(
         if (active && enabled)
         {
             g.setColour(activeColour.withAlpha(0.20f));
-            g.fillEllipse(led.expanded(3.0f));
+            g.fillEllipse(dca::compactRadio::glowBounds(led, bounds));
         }
         g.setColour(active && enabled ? activeColour
                                       : afterglowTheme::ink(*this, juce::Colour(0xff343940)));
@@ -4161,9 +4282,16 @@ void AfterglowAudioProcessorEditor::LookAndFeel::drawToggleButton(
         return;
     }
 
+    if (circularTextButton || rangeLinkIcon || swapFiltersIcon)
+    {
+        paintCircularButton(g, button, active, enabled, shouldDrawButtonAsHighlighted,
+                            shouldDrawButtonAsDown, rangeLinkIcon, swapFiltersIcon);
+        return;
+    }
+
     if (snowflakeIcon || listIcon || themeGearIcon
         || presetArrowDirection != 0
-        || saveIcon || saveAsIcon || folderIcon || rangeLinkIcon
+        || saveIcon || saveAsIcon || folderIcon
         || randomIcon || midiIcon || mixLockIcon || standardTextButton)
     {
         const auto buttonBounds = bounds.reduced(0.5f);
@@ -4252,30 +4380,6 @@ void AfterglowAudioProcessorEditor::LookAndFeel::drawToggleButton(
                                  ? button.getLocalBounds().withTrimmedLeft(16)
                                  : button.getLocalBounds()).reduced(5, 2),
                              juce::Justification::centred, 1);
-        }
-        else if (rangeLinkIcon)
-        {
-            const auto centre = bounds.getCentre();
-            const float iconScale = static_cast<bool>(
-                button.getProperties().getWithDefault(
-                    "compactRangeLink", false)) ? 0.75f : 1.0f;
-            const auto upper = juce::Rectangle<float>(
-                10.0f * iconScale, 7.0f * iconScale)
-                .withCentre(centre.translated(-3.5f * iconScale,
-                                              -2.5f * iconScale));
-            const auto lower = juce::Rectangle<float>(
-                10.0f * iconScale, 7.0f * iconScale)
-                .withCentre(centre.translated(3.5f * iconScale,
-                                              2.5f * iconScale));
-            g.drawRoundedRectangle(upper, 3.0f * iconScale,
-                                   1.4f * iconScale);
-            g.drawRoundedRectangle(lower, 3.0f * iconScale,
-                                   1.4f * iconScale);
-            g.drawLine(centre.x - 2.0f * iconScale,
-                       centre.y - 1.5f * iconScale,
-                       centre.x + 2.0f * iconScale,
-                       centre.y + 1.5f * iconScale,
-                       1.4f * iconScale);
         }
         else if (snowflakeIcon)
         {
@@ -4421,7 +4525,7 @@ void AfterglowAudioProcessorEditor::LookAndFeel::drawToggleButton(
     if (active && enabled)
     {
         g.setColour(activeColour.withAlpha(0.20f));
-        g.fillEllipse(ledBounds.expanded(3.0f));
+        g.fillEllipse(dca::compactRadio::glowBounds(ledBounds, bounds));
     }
 
     if (statusLedOnly)
@@ -4645,7 +4749,7 @@ AfterglowAudioProcessorEditor::AfterglowAudioProcessorEditor(AfterglowAudioProce
     addDial("cross", "CROSS", "0% repeats each channel into itself; 100% swaps Left and Right. Ping-Pong forces full cross-routing.");
     auto* spreadDial = addDial("spread", "SPREAD", "Sets delayed stereo width: 0% is centred, 100% is full width and negative values reverse Left and Right.");
     spreadDial->slider.setDoubleClickReturnValue(true, 0.0);
-    addDial("duck", "DUCK", "Reduces audible delay while dry input is present. The feedback tail continues internally without attenuation.");
+    addDial("duck", "DUCK", "Ducks the wet delay using the dry input or external sidechain. The feedback tail continues unaffected.");
     addDial("duckAttack", "ATTACK", "How quickly the ducking envelope turns down the delayed signal after new input arrives.");
     addDial("duckRelease", "RELEASE", "How quickly the delayed signal returns after the dry input level falls.");
     addDial("diffusionAmount", "DIFF AMT", "Sets diffusion density and decay. At 0% it is off; high values form a reverb-like tail.");
@@ -4875,7 +4979,7 @@ AfterglowAudioProcessorEditor::AfterglowAudioProcessorEditor(AfterglowAudioProce
                 "TAP " + juce::String(static_cast<int>(tap) + 1)
                     + " TIME: "
                     + dial->slider.getTextFromValue(dial->slider.getValue())
-                    + "\n" + dial->help,
+                    + " | " + dial->help,
                 juce::dontSendNotification);
         };
 
@@ -4896,7 +5000,7 @@ AfterglowAudioProcessorEditor::AfterglowAudioProcessorEditor(AfterglowAudioProce
                 "TAP " + juce::String(static_cast<int>(tap) + 1)
                     + " PAN: "
                     + dial->slider.getTextFromValue(dial->slider.getValue())
-                    + "\n" + dial->help,
+                    + " | " + dial->help,
                 juce::dontSendNotification);
         };
 
@@ -4916,7 +5020,7 @@ AfterglowAudioProcessorEditor::AfterglowAudioProcessorEditor(AfterglowAudioProce
                 "TAP " + juce::String(static_cast<int>(tap) + 1)
                     + " VOL: "
                     + dial->slider.getTextFromValue(dial->slider.getValue())
-                    + "\n" + dial->help,
+                    + " | " + dial->help,
                 juce::dontSendNotification);
         };
     }
@@ -5048,7 +5152,7 @@ AfterglowAudioProcessorEditor::AfterglowAudioProcessorEditor(AfterglowAudioProce
                 + (dial == freezeBufferDial ? " ms" : "");
             information.setText(
                 juce::String(dial == freezeBufferDial ? "FREEZE BUFFER: " : "FREEZE TIME: ")
-                    + value + "\n"
+                    + value + " | "
                     + (dial == freezeBufferDial
                         ? "Length of the captured wet loop (20–1000 ms)."
                         : "Hold duration; Sync selects tempo divisions or INF."),
@@ -5162,23 +5266,59 @@ AfterglowAudioProcessorEditor::AfterglowAudioProcessorEditor(AfterglowAudioProce
             juce::dontSendNotification);
     };
 
-    const auto configureSyncButton = [this](juce::ToggleButton& button)
+    const char* timingNames[] { "MS", "Sync", "Straight", "Dotted", "Triplets" };
+    const char* timingHelp[] { "Milliseconds, no tempo sync", "All tempo-synchronised note divisions",
+        "Straight note divisions only", "Dotted note divisions only", "Triplet note divisions only" };
+    for (size_t channel = 0; channel < timingRadioButtons.size(); ++channel)
+        for (size_t mode = 0; mode < timingRadioButtons[channel].size(); ++mode)
+        {
+            auto& button = timingRadioButtons[channel][mode];
+            dca::compactRadio::configure(button);
+            button.setButtonText(timingNames[mode]);
+            button.setName(juce::String(channel == 0 ? "Left Timing: " : "Right Timing: ") + timingNames[mode]);
+            button.setTooltip(timingHelp[mode]);
+            button.setClickingTogglesState(false);
+            button.onClick = [this, channel, mode] { selectTimingMode(static_cast<int>(channel), static_cast<int>(mode)); };
+            content.addAndMakeVisible(button);
+        }
+    for (int mode = 0; mode < 5; ++mode)
+        multiTimingBox.addItem(timingNames[mode], mode + 1);
+    multiTimingBox.setJustificationType(juce::Justification::centred);
+    multiTimingBox.setColour(juce::ComboBox::backgroundColourId, juce::Colour(0xff19151f));
+    multiTimingBox.setColour(juce::ComboBox::textColourId, knobValueColour);
+    multiTimingBox.setColour(juce::ComboBox::outlineColourId, knobTrackColour);
+    multiTimingBox.setColour(juce::ComboBox::arrowColourId, knobIndicatorColour);
+    multiTimingBox.getProperties().set("compactClosedCombo", true);
+    multiTimingBox.setScrollWheelEnabled(true);
+    multiTimingBox.setName("Multi Timing");
+    multiTimingBox.setTooltip("Choose the timing family shared by all four taps");
+    multiTimingBox.onChange = [this]
     {
-        button.getProperties().set("statusLedOnly", true);
-        button.getProperties().set("ledDiameter", 8.0f);
-        button.getProperties().set("activeColour", tempoSyncLedColour.toString());
-        button.setClickingTogglesState(true);
-        content.addAndMakeVisible(button);
+        const int id = multiTimingBox.getSelectedId();
+        if (id > 0) selectTimingMode(2, id - 1);
     };
-    configureSyncButton(syncLeftButton);
-    configureSyncButton(syncRightButton);
-    configureSyncButton(multiTapSyncButton);
-    syncLeftButton.setName("Left Tempo Sync");
-    syncRightButton.setName("Right Tempo Sync");
-    multiTapSyncButton.setName("Multi-Tap Tempo Sync");
-    syncLeftButton.setTooltip("Switch the Left Time knob between milliseconds and note divisions");
-    syncRightButton.setTooltip("Switch the Right Time knob between milliseconds and note divisions");
-    multiTapSyncButton.setTooltip("Switch all four Multi-Tap Time knobs between milliseconds and note divisions");
+    content.addAndMakeVisible(multiTimingBox);
+    const char* familyIds[] { "timingFamilyL", "timingFamilyR", "timingFamilyMulti" };
+    for (size_t group = 0; group < timingFamilyAttachments.size(); ++group)
+        if (auto* parameter = processor.parameters.getParameter(familyIds[group]))
+            timingFamilyAttachments[group] = std::make_unique<juce::ParameterAttachment>(*parameter,
+                [this](float) { updateTimeControlState(); });
+
+    externalDuckButton.setButtonText("SC");
+    externalDuckButton.getProperties().set("circularTextButton", true);
+    externalDuckButton.setMouseCursor(juce::MouseCursor::PointingHandCursor);
+    externalDuckButton.setName("External Sidechain");
+    externalDuckButton.setTooltip("Duck the delay using the external sidechain input instead of the dry input");
+    externalDuckButton.setClickingTogglesState(true);
+    content.addAndMakeVisible(externalDuckButton);
+    if (auto* parameter = processor.parameters.getParameter("duckExternal"))
+        externalDuckAttachment = std::make_unique<juce::ParameterAttachment>(*parameter,
+            [this](float value) { externalDuckButton.setToggleState(value >= 0.5f, juce::dontSendNotification); });
+    externalDuckButton.onClick = [this]
+    {
+        if (externalDuckAttachment != nullptr)
+            externalDuckAttachment->setValueAsCompleteGesture(externalDuckButton.getToggleState() ? 1.0f : 0.0f);
+    };
 
     if (auto* parameter = processor.parameters.getParameter("delayStyle"))
         delayStyleAttachment = std::make_unique<juce::ParameterAttachment>(
@@ -5206,8 +5346,7 @@ AfterglowAudioProcessorEditor::AfterglowAudioProcessorEditor(AfterglowAudioProce
             *parameter,
             [this](float value)
             {
-                multiTapSyncButton.setToggleState(value >= 0.5f,
-                                                  juce::dontSendNotification);
+                juce::ignoreUnused(value);
                 updateTimeControlState();
             });
 
@@ -5219,22 +5358,10 @@ AfterglowAudioProcessorEditor::AfterglowAudioProcessorEditor(AfterglowAudioProce
         synchroniseDelayStyleFromTimingControls();
         updateTimeControlState();
         information.setText(multiTapButton.getToggleState()
-            ? "TIMING: MULTI-TAP | Four independent Time, Pan, Vol and On rows are active.\nGlobal Sync changes all four Time knobs between milliseconds and note divisions."
+            ? "TIMING: MULTI-TAP | Four independent Time, Pan, Vol and On rows are active.\nThe timing dropdown selects the timing family for all four taps."
             : "TIMING: STEREO | Independent Left and Right timing, Link and Ping-Pong are active.\nThe complete Multi-Tap setup remains stored for the next time it is opened.",
             juce::dontSendNotification);
     };
-    multiTapSyncButton.onClick = [this]
-    {
-        if (multiTapSyncAttachment != nullptr)
-            multiTapSyncAttachment->setValueAsCompleteGesture(
-                multiTapSyncButton.getToggleState() ? 1.0f : 0.0f);
-        updateTimeControlState();
-        information.setText(multiTapSyncButton.getToggleState()
-            ? "MULTI-TAP SYNC: ON | All four Time knobs now select musical note divisions."
-            : "MULTI-TAP SYNC: OFF | All four Time knobs now use their stored millisecond values.",
-            juce::dontSendNotification);
-    };
-
     for (size_t tap = 0; tap < multiTapCount; ++tap)
     {
         auto& button = tapEnableButtons[tap];
@@ -5275,50 +5402,17 @@ AfterglowAudioProcessorEditor::AfterglowAudioProcessorEditor(AfterglowAudioProce
     }
 
     if (auto* parameter = processor.parameters.getParameter("syncL"))
-        syncLeftAttachment = std::make_unique<juce::ParameterAttachment>(
-            *parameter,
-            [this](float value)
-            {
-                syncLeftButton.setToggleState(value >= 0.5f,
-                                              juce::dontSendNotification);
-                updateTimeControlState();
-            });
+        syncLeftAttachment = std::make_unique<juce::ParameterAttachment>(*parameter,
+            [this](float) { updateTimeControlState(); });
     if (auto* parameter = processor.parameters.getParameter("syncR"))
-        syncRightAttachment = std::make_unique<juce::ParameterAttachment>(
-            *parameter,
-            [this](float value)
-            {
-                syncRightButton.setToggleState(value >= 0.5f,
-                                               juce::dontSendNotification);
-                updateTimeControlState();
-            });
+        syncRightAttachment = std::make_unique<juce::ParameterAttachment>(*parameter,
+            [this](float) { updateTimeControlState(); });
 
-    syncLeftButton.onClick = [this]
-    {
-        if (syncLeftAttachment != nullptr)
-            syncLeftAttachment->setValueAsCompleteGesture(
-                syncLeftButton.getToggleState() ? 1.0f : 0.0f);
-        updateTimeControlState();
-        information.setText(syncLeftButton.getToggleState()
-            ? "LEFT TEMPO SYNC: ON | Left Time now selects musical note divisions."
-            : "LEFT TEMPO SYNC: OFF | Left Time now uses milliseconds.",
-            juce::dontSendNotification);
-    };
-    syncRightButton.onClick = [this]
-    {
-        if (syncRightAttachment != nullptr)
-            syncRightAttachment->setValueAsCompleteGesture(
-                syncRightButton.getToggleState() ? 1.0f : 0.0f);
-        updateTimeControlState();
-        information.setText(syncRightButton.getToggleState()
-            ? "RIGHT TEMPO SYNC: ON | Right Time now selects musical note divisions."
-            : "RIGHT TEMPO SYNC: OFF | Right Time now uses milliseconds.",
-            juce::dontSendNotification);
-    };
-
-    pingPongButton.setButtonText("Ping-Pong");
-    pingPongButton.setColour(juce::ToggleButton::textColourId,
-                            knobLabelColour);
+    pingPongButton.setButtonText({});
+    pingPongButton.setClickingTogglesState(true);
+    pingPongButton.getProperties().set("swapFiltersIcon", true);
+    pingPongButton.getProperties().set("yellowActive", true);
+    pingPongButton.setMouseCursor(juce::MouseCursor::PointingHandCursor);
     pingPongButton.setName("Ping-Pong");
     pingPongButton.setTooltip("Alternate successive repeats between the Left and Right channels");
     content.addAndMakeVisible(pingPongButton);
@@ -5342,8 +5436,12 @@ AfterglowAudioProcessorEditor::AfterglowAudioProcessorEditor(AfterglowAudioProce
             juce::dontSendNotification);
     };
 
-    linkButton.setButtonText("Link L/R");
-    linkButton.setColour(juce::ToggleButton::textColourId, knobLabelColour);
+    linkButton.setButtonText({});
+    linkButton.setClickingTogglesState(true);
+    linkButton.getProperties().set("rangeLinkIcon", true);
+    linkButton.getProperties().set("yellowActive", true);
+    linkButton.getProperties().set("compactRangeLink", true);
+    linkButton.setMouseCursor(juce::MouseCursor::PointingHandCursor);
     linkButton.getProperties().set("activeColour", linkLedColour.toString());
     linkButton.setName("Link L/R");
     linkButton.setTooltip("Link Right Time to Left while preserving the stored Right setting");
@@ -5523,6 +5621,7 @@ AfterglowAudioProcessorEditor::AfterglowAudioProcessorEditor(AfterglowAudioProce
     information.setJustificationType(juce::Justification::centredLeft);
     information.setFont(juce::FontOptions(11.5f));
     information.setMinimumHorizontalScale(0.82f);
+    information.getProperties().set("informationStrip", true);
     content.addAndMakeVisible(information);
 
     for (int bank = 0; bank < afterglow::sequencer::bankCount; ++bank)
@@ -5681,6 +5780,9 @@ AfterglowAudioProcessorEditor::AfterglowAudioProcessorEditor(AfterglowAudioProce
         freezeAttachment->sendInitialUpdate();
     if (linkAttachment != nullptr)
         linkAttachment->sendInitialUpdate();
+    for (auto& attachment : timingFamilyAttachments)
+        if (attachment != nullptr) attachment->sendInitialUpdate();
+    if (externalDuckAttachment != nullptr) externalDuckAttachment->sendInitialUpdate();
     if (syncLeftAttachment != nullptr)
         syncLeftAttachment->sendInitialUpdate();
     if (syncRightAttachment != nullptr)
@@ -5813,12 +5915,12 @@ void AfterglowAudioProcessorEditor::mouseEnter(
             information.setText(
                 juce::String(isBuffer ? "FREEZE BUFFER: " : "FREEZE TIME: ")
                     + dial->slider.getTextFromValue(dial->slider.getValue())
-                    + (isBuffer ? " ms\nLength of the captured wet loop."
-                                : "\nHold duration; Sync selects musical values."),
+                    + (isBuffer ? " ms | Length of the captured wet loop."
+                                : " | Hold duration; Sync selects musical values."),
                 juce::dontSendNotification);
             return;
         }
-        information.setText(title + "\n" + dial->help,
+        information.setText(parameterHelp(title, dial->help),
                             juce::dontSendNotification);
         return;
     }
@@ -5842,7 +5944,7 @@ void AfterglowAudioProcessorEditor::mouseEnter(
                         title = label->getText().trim();
                 if (title.isEmpty())
                     title = "Afterglow";
-                information.setText(title.toUpperCase() + "\n" + tooltip,
+                information.setText(parameterHelp(title, tooltip),
                                     juce::dontSendNotification);
                 return;
             }
@@ -5918,7 +6020,9 @@ AfterglowAudioProcessorEditor::Dial* AfterglowAudioProcessorEditor::addDial(
     control->slider.onValueChange = [this, control] {
         if (control == leftTimeDial && linkButton.getToggleState())
             synchroniseLinkedTimeControls();
-        information.setText(control->label.getText() + "\n" + control->help, juce::dontSendNotification);
+        const auto title = control == leftTimeDial ? juce::String("LEFT TIME")
+            : control == rightTimeDial ? juce::String("RIGHT TIME") : control->label.getText();
+        information.setText(parameterHelp(title, control->help), juce::dontSendNotification);
     };
     dials.push_back(std::move(dial));
     return control;
@@ -6121,10 +6225,11 @@ void AfterglowAudioProcessorEditor::updatePresetBrowserVisibility()
 
     linkButton.setVisible(! presetBrowserOpen);
     pingPongButton.setVisible(! presetBrowserOpen);
-    syncLeftButton.setVisible(! presetBrowserOpen);
-    syncRightButton.setVisible(! presetBrowserOpen);
+    for (auto& group : timingRadioButtons)
+        for (auto& button : group) button.setVisible(false);
     multiTapButton.setVisible(! presetBrowserOpen);
-    multiTapSyncButton.setVisible(false);
+    multiTimingBox.setVisible(false);
+    externalDuckButton.setVisible(! presetBrowserOpen);
     for (auto& button : tapEnableButtons)
         button.setVisible(false);
 
@@ -6322,7 +6427,7 @@ void AfterglowAudioProcessorEditor::randomiseDelayParameters()
             || id.startsWith("seqStep")
             || id.startsWith("seqTarget")
             || id == "bypass" || id == "freeze"
-            || id == "freezeToggle" || id == "delayStyle")
+            || id == "freezeToggle" || id == "delayStyle" || id == "duckExternal")
             continue;
 
         if (id == "feedback")
@@ -7342,22 +7447,55 @@ void AfterglowAudioProcessorEditor::synchroniseDelayStyleFromTimingControls()
         static_cast<float>(style));
 }
 
+int AfterglowAudioProcessorEditor::timingMode(int group) const
+{
+    const char* syncIds[] { "syncL", "syncR", "multiTapSync" };
+    const char* familyIds[] { "timingFamilyL", "timingFamilyR", "timingFamilyMulti" };
+    const auto* sync = processor.parameters.getRawParameterValue(syncIds[group]);
+    const auto* family = processor.parameters.getRawParameterValue(familyIds[group]);
+    return sync != nullptr && sync->load() >= 0.5f
+        ? 1 + juce::jlimit(0, 3, family != nullptr ? juce::roundToInt(family->load()) : 0)
+        : 0;
+}
+
+void AfterglowAudioProcessorEditor::selectTimingMode(int group, int mode)
+{
+    if (group < 0 || group >= 3 || mode < 0 || mode >= 5) return;
+    auto* sync = group == 0 ? syncLeftAttachment.get()
+        : group == 1 ? syncRightAttachment.get() : multiTapSyncAttachment.get();
+    if (mode > 0)
+        if (auto& family = timingFamilyAttachments[static_cast<size_t>(group)])
+            family->setValueAsCompleteGesture(static_cast<float>(mode - 1));
+    if (sync != nullptr) sync->setValueAsCompleteGesture(mode == 0 ? 0.0f : 1.0f);
+    updateTimeControlState();
+}
+
 void AfterglowAudioProcessorEditor::updateTimeControlState()
 {
     const bool controlsVisible = ! presetBrowserOpen;
     const bool twinTape = modeBox.getSelectedId() == 20;
     const bool multiTap = multiTapButton.getToggleState() && ! twinTape;
     const bool linked = linkButton.getToggleState();
-    const bool leftSynced = syncLeftButton.getToggleState();
-    const auto* storedRightSync =
-        processor.parameters.getRawParameterValue("syncR");
-    const bool storedRightSynced = storedRightSync != nullptr
-        && storedRightSync->load() >= 0.5f;
-    const bool rightSynced = linked ? leftSynced : storedRightSynced;
+    const int leftMode = timingMode(0);
+    const int rightMode = linked ? leftMode : timingMode(1);
+    const int multiMode = timingMode(2);
+    const bool leftSynced = leftMode > 0;
+    const bool rightSynced = rightMode > 0;
     if (leftTimeDial == nullptr || rightTimeDial == nullptr)
         return;
 
-    syncRightButton.setToggleState(rightSynced, juce::dontSendNotification);
+    for (size_t channel = 0; channel < timingRadioButtons.size(); ++channel)
+        for (size_t mode = 0; mode < timingRadioButtons[channel].size(); ++mode)
+        {
+            auto& button = timingRadioButtons[channel][mode];
+            button.setVisible(controlsVisible && ! multiTap);
+            button.setEnabled(channel == 0 || ! linked);
+            button.setToggleState(static_cast<int>(mode) == (channel == 0 ? leftMode : rightMode),
+                                  juce::dontSendNotification);
+        }
+    multiTimingBox.setSelectedId(multiMode + 1, juce::dontSendNotification);
+    multiTimingBox.setVisible(controlsVisible && multiTap);
+    externalDuckButton.setVisible(controlsVisible);
 
     leftTimeDial->slider.setVisible(controlsVisible && ! multiTap);
     rightTimeDial->slider.setVisible(controlsVisible && ! multiTap);
@@ -7365,11 +7503,8 @@ void AfterglowAudioProcessorEditor::updateTimeControlState()
     rightTimeDial->label.setVisible(controlsVisible && ! multiTap);
     linkButton.setVisible(controlsVisible && ! multiTap);
     pingPongButton.setVisible(controlsVisible && ! multiTap);
-    syncLeftButton.setVisible(controlsVisible && ! multiTap);
-    syncRightButton.setVisible(controlsVisible && ! multiTap);
     multiTapButton.setVisible(controlsVisible && ! twinTape);
     multiTapButton.setEnabled(! twinTape);
-    multiTapSyncButton.setVisible(controlsVisible && multiTap);
 
     leftTimeDial->attachment.reset();
     rightTimeDial->attachment.reset();
@@ -7382,15 +7517,16 @@ void AfterglowAudioProcessorEditor::updateTimeControlState()
     rightTimeDial->parameterId = rightParameter;
     leftTimeDial->attachment = std::make_unique<SliderAttachment>(
         processor.parameters, leftParameter, leftTimeDial->slider);
-    configureKnobTravel(leftTimeDial->slider, processor.parameters, leftParameter);
+    configureTimingTravel(leftTimeDial->slider, processor.parameters, leftParameter, leftMode);
+    leftTimeDial->slider.setTimingWheel(processor.parameters.getParameter(leftParameter), leftMode - 1);
     rightTimeDial->attachment = std::make_unique<SliderAttachment>(
         processor.parameters, rightParameter, rightTimeDial->slider);
-    configureKnobTravel(rightTimeDial->slider, processor.parameters, rightParameter);
+    configureTimingTravel(rightTimeDial->slider, processor.parameters, rightParameter, rightMode);
+    rightTimeDial->slider.setTimingWheel(processor.parameters.getParameter(rightParameter), rightMode - 1);
 
     leftTimeDial->slider.setEnabled(true);
     rightTimeDial->slider.setEnabled(! linked);
     rightTimeDial->label.setEnabled(! linked);
-    syncRightButton.setEnabled(! linked);
     leftTimeDial->help = leftSynced
         ? "Left tempo-synchronised note division. With Link L/R enabled, this controls both channels."
         : "Left delay time in milliseconds. With Link L/R enabled, this controls both channels.";
@@ -7398,7 +7534,7 @@ void AfterglowAudioProcessorEditor::updateTimeControlState()
         ? "Right tempo-synchronised note division. Link L/R makes this follow the left knob."
         : "Right delay time in milliseconds. Link L/R makes this follow the left knob.";
 
-    const bool tapSync = multiTapSyncButton.getToggleState();
+    const bool tapSync = multiMode > 0;
     for (size_t tap = 0; tap < multiTapCount; ++tap)
     {
         if (tapTimeDials[tap] == nullptr || tapPanDials[tap] == nullptr
@@ -7414,7 +7550,8 @@ void AfterglowAudioProcessorEditor::updateTimeControlState()
             tapSync ? tapDivisionParameterIds[tap]
                     : tapTimeParameterIds[tap],
             tapTimeDials[tap]->slider);
-        configureKnobTravel(tapTimeDials[tap]->slider, processor.parameters, tapTimeDials[tap]->parameterId);
+        configureTimingTravel(tapTimeDials[tap]->slider, processor.parameters, tapTimeDials[tap]->parameterId, multiMode);
+        tapTimeDials[tap]->slider.setTimingWheel(processor.parameters.getParameter(tapTimeDials[tap]->parameterId), multiMode - 1);
         tapTimeDials[tap]->help = tapSync
             ? "Tap " + juce::String(static_cast<int>(tap) + 1)
                 + " tempo-synchronised note division. Global Sync preserves its stored millisecond value."
@@ -7943,27 +8080,19 @@ void AfterglowAudioProcessorEditor::paint(juce::Graphics& g)
         if (! multiTapButton.getToggleState()
             || modeBox.getSelectedId() == 20)
         {
-            const bool leftSynced = syncLeftButton.getToggleState();
+            const bool leftSynced = timingMode(0) > 0;
             const bool rightSynced = linkButton.getToggleState()
-                                   ? leftSynced : syncRightButton.getToggleState();
+                                   ? leftSynced : timingMode(1) > 0;
             const juce::String timingTitle = leftSynced == rightSynced
                 ? (leftSynced ? "NOTE" : "TIME")
                 : (leftSynced ? "NOTE | TIME" : "TIME | NOTE");
             drawTimingGroup(timingTitle, 72.0f, 72.0f, 152.0f);
 
-            g.setColour(afterglowTheme::ink(*this, knobTrackColour));
-            g.drawLine(79.0f, 150.0f, 84.0f, 150.0f, 1.0f);
-            g.drawLine(140.0f, 150.0f, 145.0f, 150.0f, 1.0f);
-            g.setColour(afterglowTheme::ink(*this, knobLabelColour));
-            g.setFont(juce::Font(juce::FontOptions(8.8f, juce::Font::bold)));
-            g.drawText("TEMPO SYNC", 84, 143, 56, 14,
-                       juce::Justification::centred);
+
         }
         else
         {
             g.setFont(juce::Font(juce::FontOptions(7.8f, juce::Font::bold)));
-            g.drawText("SYNC", 36, 211, 31, 12,
-                       juce::Justification::centredLeft);
             g.setFont(juce::Font(juce::FontOptions(8.3f, juce::Font::bold)));
             g.drawText("TIME", 29, 67, 34, 12, juce::Justification::centred);
             g.drawText("PAN", 75, 67, 34, 12, juce::Justification::centred);
@@ -8110,11 +8239,23 @@ void AfterglowAudioProcessorEditor::resized()
         presetBrowserButton.getY(),
         presetBrowserButton.getWidth(),
         presetBrowserButton.getHeight());
-    linkButton.setBounds(30, 176, 84, 24);
-    pingPongButton.setBounds(110, 176, 84, 24);
-    syncLeftButton.setBounds(63, 141, 18, 18);
-    syncRightButton.setBounds(143, 141, 18, 18);
-    multiTapSyncButton.setBounds(20, 208, 18, 18);
+    linkButton.setBounds(103, 84, 18, 18);
+    pingPongButton.setBounds(103, 106, 18, 18);
+    const juce::Font timingRadioFont(juce::FontOptions(dca::compactRadio::optionFontSize, juce::Font::bold));
+    float timingCaptionWidth = 0.0f;
+    for (const auto& button : timingRadioButtons[0])
+        timingCaptionWidth = juce::jmax(timingCaptionWidth,
+            juce::GlyphArrangement::getStringWidth(timingRadioFont, button.getButtonText()));
+    const float timingGroupCentre = dca::compactRadio::centreX + 0.5f * (5.0f + timingCaptionWidth);
+    const int timingRadioWidth = static_cast<int>(std::ceil(dca::compactRadio::centreX
+        + dca::compactRadio::diameter * 0.5f + 5.0f + timingCaptionWidth + 2.0f));
+    for (size_t channel = 0; channel < timingRadioButtons.size(); ++channel)
+        for (size_t mode = 0; mode < timingRadioButtons[channel].size(); ++mode)
+            dca::compactRadio::setCompactRowBounds(timingRadioButtons[channel][mode],
+                juce::roundToInt(72.0f + static_cast<float>(channel) * 80.0f - timingGroupCentre),
+                138 + static_cast<int>(mode) * 14, timingRadioWidth, 14);
+    multiTimingBox.setBounds(25, 208, 100, 19);
+    externalDuckButton.setBounds(272, 179, 16, 16);
     multiTapButton.setBounds(186, 208, 18, 18);
     twinTapeCharacterPageButton.setBounds(762, 137, 18, 18);
     if (themeDial != nullptr)

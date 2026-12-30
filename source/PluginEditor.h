@@ -1,6 +1,7 @@
 #pragma once
 #include "PluginProcessor.h"
 #include "CentreDetentedSlider.h"
+#include "AfterglowTimingFamilies.h"
 #include "SortedChoiceAttachment.h"
 #include "CompactRadioStyle.h"
 #include "ComponentThemeEditor.h"
@@ -22,7 +23,38 @@ public:
     bool keyPressed(const juce::KeyPress&) override;
 private:
     using SliderAttachment = juce::AudioProcessorValueTreeState::SliderAttachment;
-    using DetentedSlider = dca::CentreDetentedSlider;
+    class DetentedSlider final : public dca::CentreDetentedSlider
+    {
+    public:
+        void setTimingWheel(juce::RangedAudioParameter* parameter, int selectedFamily)
+        {
+            timingParameter = selectedFamily > 0 ? parameter : nullptr;
+            family = selectedFamily;
+        }
+        void mouseWheelMove(const juce::MouseEvent& event,
+                            const juce::MouseWheelDetails& wheel) override
+        {
+            if (timingParameter == nullptr)
+            {
+                dca::CentreDetentedSlider::mouseWheelMove(event, wheel);
+                return;
+            }
+            if (!isEnabled() || event.mods.isAnyMouseButtonDown()) return;
+            const float delta = wheel.deltaY != 0.0f ? wheel.deltaY : wheel.deltaX;
+            if (std::abs(delta) < 0.0001f) return;
+            hideTextBox(false);
+            const auto list = afterglow::timing::catalogue(family);
+            const auto ordinal = list.nearestOrdinal(getValue());
+            const int next = list.at(ordinal + (delta > 0.0f ? 1 : -1));
+            if (next == list.at(ordinal)) return;
+            timingParameter->beginChangeGesture();
+            timingParameter->setValueNotifyingHost(timingParameter->convertTo0to1(static_cast<float>(next)));
+            timingParameter->endChangeGesture();
+        }
+    private:
+        juce::RangedAudioParameter* timingParameter = nullptr;
+        int family = 0;
+    };
     using SequencerSlider = dca::CentreDetentedSlider;
 
     class SteppedComboBox final : public juce::ComboBox
@@ -223,18 +255,35 @@ private:
     Dial* freezeTimeDial = nullptr;
     dca::compactRadio::LedLabelToggle freezeSyncButton;
     std::unique_ptr<juce::ParameterAttachment> freezeSyncAttachment;
-    dca::compactRadio::LedLabelToggle linkButton;
+    class CircularTextToggle final : public juce::ToggleButton
+    {
+    public:
+        bool hitTest(int x, int y) override
+        {
+            if (!juce::ToggleButton::hitTest(x, y)) return false;
+            const auto centre = getLocalBounds().toFloat().getCentre();
+            const float dx = static_cast<float>(x) - centre.x;
+            const float dy = static_cast<float>(y) - centre.y;
+            const float radius = 0.5f * static_cast<float>(juce::jmin(getWidth(), getHeight()));
+            return dx * dx + dy * dy <= radius * radius;
+        }
+    };
+    CircularTextToggle linkButton;
     std::unique_ptr<juce::ParameterAttachment> linkAttachment;
-    juce::ToggleButton syncLeftButton;
-    juce::ToggleButton syncRightButton;
+    std::array<std::array<dca::compactRadio::LedLabelToggle, 5>, 2> timingRadioButtons;
+    std::array<std::unique_ptr<juce::ParameterAttachment>, 3> timingFamilyAttachments;
+    void selectTimingMode(int group, int mode);
+    int timingMode(int group) const;
+    CircularTextToggle externalDuckButton;
+    std::unique_ptr<juce::ParameterAttachment> externalDuckAttachment;
     std::unique_ptr<juce::ParameterAttachment> syncLeftAttachment;
     std::unique_ptr<juce::ParameterAttachment> syncRightAttachment;
-    dca::compactRadio::LedLabelToggle pingPongButton;
+    CircularTextToggle pingPongButton;
     std::unique_ptr<juce::ParameterAttachment> pingPongAttachment;
     std::unique_ptr<juce::ParameterAttachment> delayStyleAttachment;
     juce::ToggleButton multiTapButton;
     std::unique_ptr<juce::ParameterAttachment> multiTapAttachment;
-    juce::ToggleButton multiTapSyncButton;
+    SteppedComboBox multiTimingBox;
     std::unique_ptr<juce::ParameterAttachment> multiTapSyncAttachment;
     std::array<juce::ToggleButton, multiTapCount> tapEnableButtons;
     std::array<std::unique_ptr<juce::ParameterAttachment>, multiTapCount>

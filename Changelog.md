@@ -1,5 +1,25 @@
 # Afterglow — Changelog
 
+## 1.98.6 — Circular timing icons and LED glow — 30 December 2026
+
+- Use smaller, inset Link and Ping-Pong glyphs in their existing 18 px buttons, now circular like SC. Apply the matching circular Link treatment to the sequencers.
+- Centre the L/R timing radio groups under the original-size timing knobs.
+- Prevent clipped radio and LED halos throughout the editor. Reserve paint-only padding for short radio rows, preserve their click regions and MIDI Learn assignments, and constrain all LED halos to complete circles.
+
+## 1.98.5 — Timing controls and tooltip layout — 30 December 2026
+
+- Restore original full-size L/R and Duck/Attack/Release knobs. Place stereo Link and Ping-Pong icons vertically between the Time knobs; retain the 5-row radio selectors and Multi timing menu without resizing the GUI. Use the exact Dusk v1.33.12 swap-arrow path for Ping-Pong.
+- Refine the shared Link glyph with separate horizontal chain ends and a non-touching centre segment visible only when linked. Replace the external ducking LED/text with a circular themed SC button between Duck and Attack. Retain all parameter/attachment/MIDI Learn behaviour.
+- Use HEADER | Description for all main-panel and sequencer help, wrapping naturally within an explicit two-line information strip; shorten DUCK help.
+- Verified restored coordinates, non-overlapping timing control bounds, identical Dusk glyph path and standalone C++17 glyph-state tests. DSP and state sources unchanged. Full Windows build and actual host-rendered GUI remain unverified.
+
+## 1.98.4 — Timing families and external sidechain ducking — 30 December 2026
+
+- Add independent stereo timing family radios (MS, Sync, Straight, Dotted, Triplets) and a shared bottom dropdown in MULTI. The manual rotaries and Time sequencer targets select only the permitted divisions. Preserve all original note indices, millisecond values, Sync automation, stereo link behaviour and original panel dimensions.
+- Replace L/R Link with a centred icon button and use the same simplified opposed-C glyph for Start/End Link; its centre bridge is visible only while linked.
+- Add optional mono/stereo external ducking sidechain (EXT SC), using the existing envelope and wet-only gain. No sidechain audio enters the wet or dry signal; missing input acts as silence. Append three family settings and the sidechain selector to schema 47; old presets default to unrestricted timing and internal ducking. Add composite timing-mode MIDI Learn actions while retaining existing CC IDs.
+- Standalone C++17/UBSan tests passed 279,972 filtered modulation cases, existing preset completion and discrete selector tests, and extracted external/internal duck detector/envelope tests. Full Windows VST3 compilation, PHI routing and rendered layout still require local validation.
+
 ## 1.98.3 — Template v0.1.85 sequencer selector compatibility — 30 December 2026
 
 - Adopt the exact shared mirrored switch/radio target modulation and visible ±50% switch threshold from Template v0.1.85, including cached selector type detection and legal discrete animation values. Select the state from the already shaped sequence before applying target Depth.

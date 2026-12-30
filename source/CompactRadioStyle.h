@@ -32,6 +32,18 @@ inline float labelLedDiameter(const juce::ToggleButton& button)
         ? smallSequencerDiameter : diameter;
 }
 
+// Paint a circular halo wholly within its paint component. Compact rows
+// reserve extra vertical painting space; this also protects edge LEDs.
+inline juce::Rectangle<float> glowBounds(juce::Rectangle<float> led,
+                                         juce::Rectangle<float> paintBounds)
+{
+    const float roomX = juce::jmin(led.getX()-paintBounds.getX(),
+                                  paintBounds.getRight()-led.getRight());
+    const float roomY = juce::jmin(led.getY()-paintBounds.getY(),
+                                  paintBounds.getBottom()-led.getBottom());
+    return led.expanded(juce::jlimit(0.0f, 3.0f, juce::jmin(roomX, roomY)-0.5f));
+}
+
 // The layout cell may include empty space for alignment, but only the visible
 // LED-to-text span is interactive. Keep that span independent of the glow.
 class LedLabelToggle final : public juce::ToggleButton
@@ -42,6 +54,9 @@ public:
     bool hitTest(int x, int y) override
     {
         if (!juce::ToggleButton::hitTest(x, y)) return false;
+        const int hitHeight = static_cast<int>(getProperties().getWithDefault("compactRadioHitHeight", getHeight()));
+        const int hitTop = (getHeight() - hitHeight) / 2;
+        if (y < hitTop || y >= hitTop + hitHeight) return false;
         if (static_cast<bool>(getProperties().getWithDefault("sequencerBankPower", false)))
         {
             const auto delta = juce::Point<float>(static_cast<float>(x), static_cast<float>(y))
@@ -63,6 +78,13 @@ public:
             && x < static_cast<int>(std::ceil(static_cast<float>(textX) + textWidth));
     }
 };
+
+inline void setCompactRowBounds(LedLabelToggle& button, int x, int y, int width, int hitHeight)
+{
+    constexpr int padding = 2;
+    button.getProperties().set("compactRadioHitHeight", hitHeight);
+    button.setBounds(x, y-padding, width, hitHeight+2*padding);
+}
 
 inline void configureHeading(juce::Label& label)
 {
@@ -107,7 +129,7 @@ inline void draw(juce::Graphics& g, juce::ToggleButton& button,
     if (active && enabled)
     {
         g.setColour(activeColour.withAlpha(0.20f));
-        g.fillEllipse(ledBounds.expanded(3.0f));
+        g.fillEllipse(glowBounds(ledBounds, bounds));
     }
 
     // Compact filter selectors use Transform's radio treatment: a dark

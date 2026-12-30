@@ -19,7 +19,7 @@
 
 # Introduction
 
-**Afterglow** is a Windows x64 stereo VST3 delay by sl23 for the Dead Channel Audio plugin suite. It combines 22 delay modes, independent stereo timing, four-tap delay, 17 input distortion types, diffusion, modulation, ducking, wet Freeze and three independent 32-step modulation sequencers with a shared Gate.
+**Afterglow** is a Windows x64 stereo VST3 delay by sl23 for the Dead Channel Audio plugin suite. It combines 22 delay modes, independent stereo timing, four-tap delay, 17 input distortion types, diffusion, modulation, internal/external sidechain ducking, wet Freeze and three independent 32-step modulation sequencers with a shared Gate.
 
 Credits: Many thanks to Artvera for the logo and background graphics.
 
@@ -50,7 +50,7 @@ Download the latest release using the Release badge above, extract the archive a
 ### Quick start
 
 1. Load Afterglow on an audio track and select Digital.
-2. Set Left and Right Time, or enable Tempo Sync to choose musical divisions.
+2. Set Left and Right Time, choosing MS, Sync, Straight, Dotted or Triplets independently.
 3. Raise MIX to hear the echoes and adjust FDBK for the desired number of repeats. Start below 100% feedback.
 4. Try Tape I or Brigade for darker echoes, or Pitch for transposed repeats.
 5. Open SEQ and drag an eligible parameter label into TARGETS to add modulation. Use MULTI for four independently timed taps where supported.
@@ -243,16 +243,16 @@ Pairs a clear forward audible repeat with a separate reverse-grain regeneration 
 
 - Independent Left and Right delay times from 1 to 2000 ms with 0.1 ms precision below 100 ms.
 - The `MULTI` LED in the Timing panel switches between the normal stereo timing page and a compact four-tap page without discarding either page's settings.
-- Each of the four taps has its own Time, bipolar Pan, Volume and numbered On LED. The tap number is drawn inside the switch itself, removing the redundant row-number column. A single global `SYNC` LED changes all four Time knobs between their independently stored millisecond values and musical divisions, which keeps rhythmic patterns coherent while retaining per-tap timing.
+- Each of the four taps has its own Time, bipolar Pan, Volume and numbered On LED. The tap number is drawn inside the switch itself, removing the redundant row-number column. The timing dropdown at the bottom of MULTI selects MS, Sync, Straight, Dotted or Triplets for all four taps. Each tap retains independent timing values.
 - Multi-tap page changes, tap enable changes, time movement, pan and volume are smoothed. Active tap levels use fixed RMS normalisation, preventing a four-tap pattern from creating an uncontrolled level jump without introducing envelope pumping.
-- Dedicated Left and Right Tempo Sync LEDs let either channel use milliseconds or musical note divisions independently. Straight choices run from 1/128 through 4/1; dotted and triplet choices begin at 1/64.
-- Link L/R makes the disabled Right Time knob follow the complete Left timing state—value and free/synced interpretation—without overwriting Right's stored millisecond, note-division or sync setting. Unlinking restores all three Right settings.
-- Switching either Tempo Sync LED never converts or overwrites that channel's stored millisecond and note values.
+- Independent Left and Right radio groups select MS (milliseconds), Sync (all existing musical divisions), Straight, Dotted or Triplets. Straight choices run from 1/128 through 4/1; dotted and triplet choices begin at 1/64. Both manual timing controls and sequencer Time targets use only the selected family.
+- The Link button between the Time knobs makes Right follow the complete Left timing state, including its family, while retaining the independently stored Right settings. The right-hand radio group is disabled until unlinked.
+- Selecting MS or a timing family preserves the separately stored millisecond and note values. When a filtered family excludes the stored note, the nearest available division is used until the user edits the note; unrestricted Sync restores the original choice if it was not edited.
 
 #### Mode selection and status
 
 - Mode and Distortion Type are listed alphabetically. Scroll to move one item per wheel step; popups open downwards.
-- The two Tempo Sync LEDs illuminate green, Link L/R illuminates amber and Ping-Pong retains its teal status colour.
+- The round L/R and sequencer Start/End Link buttons share a horizontal chain icon; its separate centre link appears only when linked. The round Ping-Pong button beneath the stereo Link button uses opposing arrows.
 
 #### Feedback, Freeze and stereo image
 
@@ -273,7 +273,7 @@ Pairs a clear forward audible repeat with a separate reverse-grain regeneration 
 #### Ducking, diffusion and modulation
 
 - Duck from 0% to 100% reduces only the audible wet return while new input is present. The dry signal and internal feedback regeneration remain untouched, so repeats recover naturally instead of being erased from the delay loop.
-- Duck Attack ranges from 1 to 500 ms and Duck Release from 20 to 3000 ms. A stereo-linked peak envelope prevents the delayed image from shifting sideways while it ducks.
+- Duck Attack ranges from 1 to 500 ms and Duck Release from 20 to 3000 ms. A stereo-linked peak envelope prevents the delayed image from shifting sideways while it ducks. Turn on the circular SC button between Duck and Attack to use an optional mono/stereo sidechain input from the host instead of the dry-input detector. With external selected and no sidechain signal, the wet return is not ducked; the auxiliary audio is never mixed into the output.
 - Diffusion Amount from 0% to 100% controls the coefficients, density and decay of a four-stage stereo allpass cascade; values below 1% bypass it, 68% gives a balanced fade-in/fade-out region and high settings can form a reverb-like tail without relying entirely on Feedback.
 
   Diffusion Size sets the network span from 2% to 100% of the displayed delay while the primary stereo or Multi-Tap read heads remain at their selected times, so increasing Size grows the cloud after each tap instead of pulling the tap earlier. Paired slow internal movement scales with the span and has no net delay-time drift.
@@ -392,7 +392,7 @@ Pairs a clear forward audible repeat with a separate reverse-grain regeneration 
 - Drag a dotted knob label or handle into TARGETS. Each bank holds up to 16 destinations. Every destination can belong to only one bank; dropping an existing assignment on another bank asks Move or Keep. New assignments start enabled with 100% Depth and 0° Phase. Move retains the enabled state, Depth and Phase. Depth adjusts modulation amount from 0–100%; Phase shifts the pattern from 0–360°.
 
   The coloured dot bypasses an assignment, and the cross removes it. Scroll the rows or use the chevrons when needed.
-- The target !!! randomises assignments without duplicates or changes to the main controls or patterns. Stereo and Multi-Tap Time targets follow milliseconds or tempo divisions according to Sync. Bank controls and shared Gate timing/envelope controls are also assignable; bank-control modulation uses the previous block's evaluated samples to avoid circular dependencies.
+- The target !!! randomises assignments without duplicates or changes to the main controls or patterns. Stereo and Multi-Tap Time targets follow milliseconds or tempo divisions according to the selected timing families. Filtered choices span only their allowed note divisions; unrestricted Sync retains the previous modulation. Bank controls and shared Gate timing/envelope controls are also assignable; bank-control modulation uses the previous block's evaluated samples to avoid circular dependencies.
 - ANIMATE displays effective values while retaining the saved knob values and without writing host automation. Turning it off, bypassing or stopping processing releases the overlay.
 - Sequencer 1, 2 and 3 colours are editable in the component Theme Editor. The former HUE/SAT/LUM controls and colour lock are replaced by these global theme roles. Gate step cells follow Sequencer 1 only; other Gate control colours are unchanged.
 - All bank patterns, target choices, Depth, Phase, enabled states, selected waveform, and shared Gate settings are saved with presets/host state. MIDI Learn remains stored only with each host instance. Existing released preset data retains its bank 1 choice IDs and original FEEDBACK Gate choice; OUTPUT is appended as an additional option.

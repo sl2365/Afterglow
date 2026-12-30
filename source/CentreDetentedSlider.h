@@ -7,7 +7,7 @@
 
 namespace dca
 {
-class CentreDetentedSlider final : public juce::Slider
+class CentreDetentedSlider : public juce::Slider
 {
 public:
     std::function<bool()> onSavedStateReset;
