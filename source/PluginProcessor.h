@@ -2,6 +2,8 @@
 
 #include <JuceHeader.h>
 #include "AfterglowSequencer.h"
+#include "SequencerTrigger.h"
+#include "TemplateEnvelope.h"
 #include "AfterglowWetFreeze.h"
 #include "AfterglowCycleReverse.h"
 #include "SharedThemeStore.h"
@@ -36,6 +38,13 @@ public:
     void setCurrentProgram(int) override {}
     const juce::String getProgramName(int) override { return {}; }
     void changeProgramName(int, const juce::String&) override {}
+    // Instance-only UI flags: bit 0 = open, bit 1 = ENV, bits 2–3 = bank.
+    int getEditorLowerPanelState() const noexcept { return editorLowerPanelState.load(std::memory_order_relaxed); }
+    void setEditorLowerPanelState(int state) noexcept
+    {
+        if (state >= 0 && state < 4 * afterglow::sequencer::bankCount)
+            editorLowerPanelState.store(state, std::memory_order_relaxed);
+    }
     void getStateInformation(juce::MemoryBlock&) override;
     void setStateInformation(const void*, int) override;
 
@@ -57,6 +66,32 @@ public:
         return { static_cast<int>((snapshot >> (6 * bank)) & 63u) - 1,
                  static_cast<int>((snapshot >> 18) & 63u) - 1 };
     }
+    bool addEnvelopeTarget(int choice);
+    void removeEnvelopeTarget(int slot);
+    bool isEnvelopeTargetAssigned(int choice) const noexcept;
+    juce::Colour envelopeColour() const noexcept { return afterglowTheme::colour(sharedTheme().palette, afterglowTheme::envelopeTrace); }
+    std::array<std::uint32_t, afterglow::envelope::historySize> envelopeDisplay() const noexcept;
+    bool isEnvelopeEffective() const noexcept
+    {
+        const auto stamp=lastProcessBlockMs.load(std::memory_order_relaxed);
+        return !lastCallbackWasBypassed.load(std::memory_order_relaxed) && envEffective.load(std::memory_order_relaxed) && stamp!=0
+            && juce::Time::getMillisecondCounter()-stamp<=250u;
+    }
+    bool isEnvelopeExternalSelected() const noexcept
+    {
+        const auto stamp = lastProcessBlockMs.load(std::memory_order_relaxed);
+        if (stamp == 0 || juce::Time::getMillisecondCounter() - stamp > 250u
+            || lastCallbackWasBypassed.load(std::memory_order_relaxed))
+            return load(envControls[7]) >= 0.5f;
+        return envExternalSelected.load(std::memory_order_relaxed);
+    }
+    bool isEnvelopeExternalAvailable() const noexcept { return envExternalAvailable.load(std::memory_order_relaxed); }
+    struct TargetHighlights
+    {
+        afterglow::sequencer::TargetLayout::Owners sequencerOwners {};
+        std::array<bool, afterglow::sequencer::targets.size()+1> envelopeOwners {};
+    };
+    TargetHighlights getTargetHighlights() const noexcept;
     int assignedSequencerBank(int targetChoice) const noexcept;
     dca::targetOwnership::DropPlan planSequencerTargetDrop(int targetChoice, int bank) const noexcept;
     bool commitSequencerTargetDrop(int targetChoice, int bank, dca::targetOwnership::Location expectedOwner);
@@ -102,7 +137,8 @@ public:
 
 private:
     static afterglowTheme::SharedThemeStore& sharedTheme();
-    static constexpr int stateSchemaVersion = 48;
+    std::atomic<int> editorLowerPanelState { -1 };
+    static constexpr int stateSchemaVersion = 49;
     static constexpr int delayChannelCount = 2;
     static constexpr int delayModeCount = 22;
     static constexpr int distortionTypeCount = 17;
@@ -223,6 +259,7 @@ private:
         std::atomic<float>* sequencerStart = nullptr;
         std::atomic<float>* sequencerEnd = nullptr;
         std::atomic<float>* sequencerDirection = nullptr;
+        std::atomic<float>* sequencerDirectionMode = nullptr;
         std::atomic<float>* sequencerBipolar = nullptr;
         std::atomic<float>* sequencerUnipolarNegative = nullptr;
         std::atomic<float>* sequencerAttack = nullptr;
@@ -356,7 +393,24 @@ private:
     std::array<int, diffusionStageCount> diffusionWritePosition {};
     std::atomic<uint32_t> lastProcessBlockMs { 0 };
     std::atomic<bool> lastCallbackWasBypassed { false };
-    struct BankClock { double freePhase = 0.0; int heldNotes = 0; bool onceRunning = false; };
+    using BankClock = dca::sequencerTrigger::Clock;
+    dca::sequencerTrigger::MidiPhraseTracker midiPhrases;
+    dca::sequencerTrigger::EnvelopeEdges envTriggerEdges;
+    afterglow::envelope::Detector envDetector;
+    std::array<std::atomic<float>*, 8> envControls {};
+    std::array<std::atomic<float>*, afterglow::envelope::slotCount> envChoices {}, envDepths {}, envEnabledSlots {};
+    std::array<float, afterglow::sequencer::targets.size()+1> envAmounts {};
+    std::array<std::atomic<std::uint32_t>, afterglow::envelope::historySize> envHistory {};
+    std::atomic<unsigned> envHistoryWrite { 0 };
+    std::atomic<bool> envEffective { false }, envExternalAvailable { false }, envExternalSelected { false };
+    unsigned envHistoryCounter = 0;
+    float envBlockLevel = 0.0f, envDetectedPeak = 0.0f;
+    // Audio-thread-only cache; invalidated on processing reset/sample rate change.
+    std::array<float, 5> envCoefficientSettings { -1000, -1, -1, -1, -1 };
+    float envGain = 1, envAttackCoefficient = 0, envReleaseCoefficient = 0;
+    float envHPCoefficient = 0, envLPCoefficient = 0;
+    bool envLastExternal = false, envWasActive = false;
+    void resetEnvelopeState() noexcept;
     std::array<BankClock, afterglow::sequencer::bankCount> bankClocks {};
     // Four six-bit fields (three banks and Gate); zero denotes no active step.
     std::atomic<std::uint32_t> sequencerDisplaySteps { 0 };

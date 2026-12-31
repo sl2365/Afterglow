@@ -7,9 +7,9 @@ namespace dca
 class SortedChoiceAttachment final
 {
 public:
-    SortedChoiceAttachment(juce::RangedAudioParameter& parameter, juce::ComboBox& boxToUse)
-        : box(boxToUse), attachment(parameter, [this](float value)
-          { box.setSelectedId(juce::roundToInt(value) + 1, juce::dontSendNotification); })
+    SortedChoiceAttachment(juce::RangedAudioParameter& parameter, juce::ComboBox& boxToUse, int hiddenId=0, int replacementId=0)
+        : box(boxToUse), attachment(parameter, [this, hiddenId, replacementId](float value)
+          { const int id=juce::roundToInt(value)+1; box.setSelectedId(id==hiddenId?replacementId:id, juce::dontSendNotification); })
     {
         box.onChange = [this]
         {

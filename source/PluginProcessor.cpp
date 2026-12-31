@@ -417,6 +417,7 @@ AfterglowAudioProcessor::AfterglowAudioProcessor()
       parameters(*this, nullptr, "AfterglowParameters", createParameterLayout())
 {
     bindParameterPointers();
+    for (auto& point : envHistory) point.store(0, std::memory_order_relaxed);
     for (auto& value : sequencerAnimatedNormalised)
         value.store(-1.0f, std::memory_order_relaxed);
     parameters.state.setProperty("schemaVersion", stateSchemaVersion, nullptr);
@@ -639,7 +640,10 @@ void AfterglowAudioProcessor::dispatchMidiValue(const juce::String& id, int valu
     }
     if (auto* p = parameters.getParameter(id))
     {
-        const auto snapped = p->convertTo0to1(p->convertFrom0to1(static_cast<float>(value) / 127.0f));
+        const std::array<int,5> directions {0,1,2,4,5};
+        const auto snapped = base=="sequencerDirection"
+            ? p->convertTo0to1(static_cast<float>(directions[static_cast<size_t>(dca::interfaceState::ccIndex(value,5))]))
+            : p->convertTo0to1(p->convertFrom0to1(static_cast<float>(value) / 127.0f));
         if (p->getValue() != snapped) p->setValueNotifyingHost(snapped);
     }
 }
@@ -900,6 +904,7 @@ void AfterglowAudioProcessor::installInitPreset()
     auto state = factoryParameterState.createCopy();
     state.setProperty("schemaVersion", stateSchemaVersion, nullptr);
     state.removeProperty("currentPresetPath", nullptr);
+    state.removeProperty("editorLowerPanelState", nullptr);
     state.removeProperty("editorZoomPercent", nullptr);
     if (! validateSequencerTargetState(state)) return;
     if (const auto xml = state.createXml())
@@ -951,11 +956,31 @@ juce::Result AfterglowAudioProcessor::completeCompatibleState(juce::ValueTree& s
             if (schema == 42 || schema == 43) return 55;
             if (schema == 44 || schema == 45) return 69;
             if (schema == 46 || schema == 47) return 73;
+            if (schema == 48) return 75;
             if (schema == stateSchemaVersion) return static_cast<int>(targets.size());
             return -1; // Unverified pre-release / schema-less target catalogue.
         },
         isTargetAssignmentId, targetParameterId, juce::Identifier("editorZoomPercent"), hostState);
     if (result.failed()) return result;
+    // Legacy choice 3 stays reserved for old host automation. In saved states
+    // migrate it to Forward + Played so the visible Direction list has no Played.
+    for (int bank=0; bank<bankCount; ++bank)
+    {
+        juce::ValueTree dir, mode;
+        for (int i=0; i<state.getNumChildren(); ++i)
+        {
+            auto child=state.getChild(i);
+            const auto id=child.getProperty("id").toString();
+            if(id==bankId("sequencerDirection",bank)) dir=child;
+            if(id==bankId("sequencerDirectionMode",bank)) mode=child;
+        }
+        if(dir.isValid() && mode.isValid() && static_cast<int>(dir.getProperty("value"))==3)
+        {
+            dir.setProperty("value",0,nullptr);
+            if(static_cast<int>(mode.getProperty("value"))==0) mode.setProperty("value",3,nullptr);
+        }
+    }
+
 
     const auto field = [&state](const char* id)
     {
@@ -1017,6 +1042,7 @@ juce::Result AfterglowAudioProcessor::savePresetToFile(
         return juce::Result::fail("Invalid sequencer targets: each parameter may be assigned only once.");
     state.setProperty("schemaVersion", stateSchemaVersion, nullptr);
     state.removeProperty("currentPresetPath", nullptr);
+    state.removeProperty("editorLowerPanelState", nullptr);
     state.removeProperty("editorZoomPercent", nullptr);
     state.removeProperty("hideBar", nullptr);
     state.removeProperty("themePercent", nullptr);
@@ -1062,6 +1088,7 @@ juce::Result AfterglowAudioProcessor::loadPresetFromFile(
 
     const juce::ScopedLock lock(midiStateLock);
     restored.removeProperty("currentPresetPath", nullptr);
+    restored.removeProperty("editorLowerPanelState", nullptr);
     restored.removeProperty("editorZoomPercent", nullptr);
     restored.removeProperty("colourLockSuppressed", nullptr);
     restored.removeProperty("hideBar", nullptr);
@@ -1347,7 +1374,10 @@ juce::AudioProcessorValueTreeState::ParameterLayout AfterglowAudioProcessor::cre
         "Sequencer Range Link", false));
     layout.push_back(std::make_unique<APC>(
         juce::ParameterID("sequencerDirection", 1), "Sequencer Direction",
-        juce::StringArray { "Forward", "Bounce", "Reverse", "Played", "Random", "Once" }, 0));
+        juce::StringArray { "Forward", "Bounce", "Reverse", "Played (Legacy)", "Random", "Once" }, 0));
+    layout.push_back(std::make_unique<APC>(
+        juce::ParameterID("sequencerDirectionMode", 1), "Sequencer Direction Mode",
+        juce::StringArray { "Normal", "Env Played", "Env Step", "Played", "Step" }, 0));
     layout.push_back(std::make_unique<APB>(
         juce::ParameterID("sequencerBipolar", 1), "Sequencer Bipolar", false));
     layout.push_back(std::make_unique<APB>(
@@ -1457,8 +1487,11 @@ juce::AudioProcessorValueTreeState::ParameterLayout AfterglowAudioProcessor::cre
             bankName + " Range Link", false));
         layout.push_back(std::make_unique<APC>(
             juce::ParameterID(afterglow::sequencer::bankId("sequencerDirection", bank), 1), bankName + " Direction",
-            juce::StringArray { "Forward", "Bounce", "Reverse", "Played", "Random", "Once" },
+            juce::StringArray { "Forward", "Bounce", "Reverse", "Played (Legacy)", "Random", "Once" },
             0));
+        layout.push_back(std::make_unique<APC>(
+            juce::ParameterID(afterglow::sequencer::bankId("sequencerDirectionMode", bank), 1), bankName + " Direction Mode",
+            juce::StringArray { "Normal", "Env Played", "Env Step", "Played", "Step" }, 0));
         layout.push_back(std::make_unique<APB>(
             juce::ParameterID(afterglow::sequencer::bankId("sequencerBipolar", bank), 1), bankName + " Bipolar", false));
         layout.push_back(std::make_unique<APB>(
@@ -1518,7 +1551,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout AfterglowAudioProcessor::cre
     for (const auto* id : { "sequencerGateAttack", "sequencerGateRelease" })
         layout.push_back(std::make_unique<APF>(juce::ParameterID(id, 1),
             juce::String(id) == "sequencerGateAttack" ? "Gate Attack" : "Gate Release",
-            juce::NormalisableRange<float>(1.0f, 100.0f, 0.1f), 2.0f, gateTimeAttributes));
+            juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 2.0f, gateTimeAttributes));
 
     // Append the new parameters so previously released parameter order is retained.
     layout.push_back(std::make_unique<APF>(juce::ParameterID(ParameterIds::cycleFadeIn, 1), "Cycle Fade In", juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 5.0f, percentageAttributes));
@@ -1532,6 +1565,44 @@ juce::AudioProcessorValueTreeState::ParameterLayout AfterglowAudioProcessor::cre
     layout.push_back(std::make_unique<APC>(juce::ParameterID("timingFamilyMulti", 1), "Multi Timing Family", families, 0));
     layout.push_back(std::make_unique<APB>(juce::ParameterID("duckExternal", 1), "External Sidechain Ducking", false));
 
+    // Envelope follower is independent of the three sequencer banks and Gate.
+    const auto envFloat = [&](const char* id, const char* name, float lo, float hi, float interval, float def,
+                              const char* unit, int decimals, bool skew)
+    {
+        auto range = juce::NormalisableRange<float>(lo, hi, interval);
+        if (skew) range.setSkewForCentre(std::sqrt(lo * hi));
+        const juce::String suffix(unit);
+        auto attrs = juce::AudioParameterFloatAttributes().withLabel(suffix)
+            .withStringFromValueFunction([suffix, decimals](float v, int) { return juce::String(v, v==0.0f?0:decimals) + suffix; })
+            .withValueFromStringFunction([](const juce::String& text) { return text.getFloatValue(); });
+        layout.push_back(std::make_unique<APF>(juce::ParameterID(id, 1), name, range, def, attrs));
+    };
+    envFloat("envSensitivity", "Envelope Sensitivity", -24, 24, 0.1f, 0, " dB", 1, false);
+    envFloat("envAttack", "Envelope Attack", 1, 500, 0.1f, 10, " ms", 1, true);
+    envFloat("envRelease", "Envelope Release", 1, 2000, 0.1f, 80, " ms", 1, true);
+    envFloat("envHP", "Envelope Detection HP", 20, 20000, 1, 20, " Hz", 0, true);
+    envFloat("envLP", "Envelope Detection LP", 20, 20000, 1, 20000, " Hz", 0, true);
+    envFloat("envDepth", "Envelope Depth", -100, 100, 0.1f, 100, "%", 1, false);
+    layout.push_back(std::make_unique<APB>(juce::ParameterID("envEnabled", 1), "Envelope On", false));
+    layout.push_back(std::make_unique<APB>(juce::ParameterID("envExternal", 1), "Envelope External", false));
+    juce::StringArray envTargetNames { "None" };
+    for (int choice = 1; choice <= static_cast<int>(afterglow::sequencer::targets.size()); ++choice)
+        envTargetNames.add(afterglow::sequencer::targetName(choice));
+    for (int slot = 0; slot < afterglow::envelope::slotCount; ++slot)
+    {
+        using namespace afterglow::sequencer;
+        layout.push_back(std::make_unique<APC>(juce::ParameterID(envTargetId(slot), 1),
+            "Envelope Target " + juce::String(slot+1), envTargetNames, 0,
+            juce::AudioParameterChoiceAttributes().withAutomatable(false)));
+        layout.push_back(std::make_unique<APB>(juce::ParameterID(envTargetEnabledId(slot), 1),
+            "Envelope Target " + juce::String(slot+1) + " Enabled", true));
+        layout.push_back(std::make_unique<APF>(juce::ParameterID(envTargetDepthId(slot), 1),
+            "Envelope Target " + juce::String(slot+1) + " Depth",
+            juce::NormalisableRange<float>(0, 1, 0.0005f), 1.0f,
+            juce::AudioParameterFloatAttributes()
+                .withStringFromValueFunction([](float v, int) { return juce::String(v*200.0f-100.0f, v==0.5f?0:1)+"%"; })
+                .withValueFromStringFunction([](const juce::String& v) { return (v.getFloatValue()+100.0f)/200.0f; })));
+    }
     return { layout.begin(), layout.end() };
 }
 
@@ -1623,6 +1694,7 @@ void AfterglowAudioProcessor::bindParameterPointers()
         bankRaw.sequencerStart = bind(afterglow::sequencer::bankId("sequencerStart", bank));
         bankRaw.sequencerEnd = bind(afterglow::sequencer::bankId("sequencerEnd", bank));
         bankRaw.sequencerDirection = bind(afterglow::sequencer::bankId("sequencerDirection", bank));
+        bankRaw.sequencerDirectionMode = bind(afterglow::sequencer::bankId("sequencerDirectionMode", bank));
         bankRaw.sequencerBipolar = bind(afterglow::sequencer::bankId("sequencerBipolar", bank));
         bankRaw.sequencerUnipolarNegative = bind(afterglow::sequencer::bankId("sequencerUnipolarNegative", bank));
         bankRaw.sequencerAttack = bind(afterglow::sequencer::bankId("sequencerAttack", bank));
@@ -1680,6 +1752,14 @@ void AfterglowAudioProcessor::bindParameterPointers()
             }
         }
     }
+    const std::array<const char*, 8> envIds { "envSensitivity","envAttack","envRelease","envHP","envLP","envDepth","envEnabled","envExternal" };
+    for (size_t i=0; i<envIds.size(); ++i) envControls[i] = bind(envIds[i]);
+    for (int i=0; i<afterglow::envelope::slotCount; ++i)
+    {
+        envChoices[static_cast<size_t>(i)] = bind(afterglow::sequencer::envTargetId(i));
+        envDepths[static_cast<size_t>(i)] = bind(afterglow::sequencer::envTargetDepthId(i));
+        envEnabledSlots[static_cast<size_t>(i)] = bind(afterglow::sequencer::envTargetEnabledId(i));
+    }
     sequencerTimeDivisionParameters[0]
         = parameters.getParameter(ParameterIds::divisionL);
     sequencerTimeDivisionParameters[1]
@@ -1732,7 +1812,25 @@ bool AfterglowAudioProcessor::validateSequencerTargetState(const juce::ValueTree
             }
             if (matches != 1) return false;
         }
-    return layout.valid();
+    if (!layout.valid()) return false;
+    std::array<bool, targets.size()+1> envOwned {};
+    for (int slot=0; slot<afterglow::envelope::slotCount; ++slot)
+    {
+        int matches=0;
+        for (int i=0; i<state.getNumChildren(); ++i)
+        {
+            const auto field=state.getChild(i);
+            if (field.getProperty("id").toString()!=envTargetId(slot)) continue;
+            double value=0;
+            if (++matches != 1 || !dca::presetState::number(field.getProperty("value"), value)
+                || value<0 || value>static_cast<double>(targets.size()) || std::floor(value)!=value) return false;
+            const int choice=static_cast<int>(value);
+            if (choice!=0 && (!isEnvelopeDestination(choice) || envOwned[static_cast<size_t>(choice)])) return false;
+            envOwned[static_cast<size_t>(choice)]=true;
+        }
+        if (matches != 1) return false;
+    }
+    return true;
 }
 
 int AfterglowAudioProcessor::assignedSequencerBank(int targetChoice) const noexcept
@@ -1835,6 +1933,67 @@ void AfterglowAudioProcessor::randomiseSequencerTargets(int bank)
     updateHostDisplay(juce::AudioProcessorListener::ChangeDetails().withNonParameterStateChanged(true));
 }
 
+AfterglowAudioProcessor::TargetHighlights AfterglowAudioProcessor::getTargetHighlights() const noexcept
+{
+    using namespace afterglow::sequencer;
+    TargetHighlights result;
+    result.sequencerOwners = sequencerTargetLayout().owners();
+    for (auto* target : envChoices)
+    {
+        const auto choice = juce::roundToInt(load(target));
+        if (isEnvelopeDestination(choice))
+            result.envelopeOwners[static_cast<size_t>(canonicalTargetChoice(choice))] = true;
+    }
+    return result;
+}
+
+bool AfterglowAudioProcessor::isEnvelopeTargetAssigned(int choice) const noexcept
+{
+    using namespace afterglow::sequencer;
+    if (!isEnvelopeDestination(choice)) return false;
+    const int canonical=canonicalTargetChoice(choice);
+    for (auto* target : envChoices)
+        if (canonicalTargetChoice(juce::roundToInt(load(target)))==canonical) return true;
+    return false;
+}
+
+bool AfterglowAudioProcessor::addEnvelopeTarget(int choice)
+{
+    using namespace afterglow::sequencer;
+    const juce::ScopedLock lock(midiStateLock);
+    if (!isEnvelopeDestination(choice) || isEnvelopeTargetAssigned(choice)) return false;
+    for (int slot=0;slot<afterglow::envelope::slotCount;++slot)
+        if (load(envChoices[static_cast<size_t>(slot)])==0)
+        {
+            setSequencerTargetValue(envTargetDepthId(slot),1);
+            setSequencerTargetValue(envTargetEnabledId(slot),1);
+            setSequencerTargetValue(envTargetId(slot),static_cast<float>(choice));
+            updateHostDisplay(juce::AudioProcessorListener::ChangeDetails().withNonParameterStateChanged(true));
+            return true;
+        }
+    return false;
+}
+
+void AfterglowAudioProcessor::removeEnvelopeTarget(int slot)
+{
+    if (slot<0 || slot>=afterglow::envelope::slotCount) return;
+    {
+        const juce::ScopedLock lock(midiStateLock);
+        setSequencerTargetValue(afterglow::sequencer::envTargetId(slot),0);
+    }
+    updateHostDisplay(juce::AudioProcessorListener::ChangeDetails().withNonParameterStateChanged(true));
+}
+
+std::array<std::uint32_t, afterglow::envelope::historySize> AfterglowAudioProcessor::envelopeDisplay() const noexcept
+{
+    std::array<std::uint32_t, afterglow::envelope::historySize> result {};
+    if (!isEnvelopeEffective()) return result;
+    auto write=envHistoryWrite.load(std::memory_order_acquire);
+    for (size_t i=0;i<result.size();++i)
+        result[i]=envHistory[(write+i)%result.size()].load(std::memory_order_relaxed);
+    return result;
+}
+
 bool AfterglowAudioProcessor::isSequencerTargetAssigned(int targetChoice) const noexcept
 { return assignedSequencerBank(targetChoice) >= 0; }
 float AfterglowAudioProcessor::applySequencerFrames(int targetChoice, float baseValue,
@@ -1847,12 +2006,24 @@ float AfterglowAudioProcessor::applySequencerFrames(int targetChoice, float base
     bool assigned = false;
     for (const auto& frame : frames) assigned = assigned || frame[static_cast<size_t>(targetChoice)].assigned;
     auto& animated = sequencerAnimatedNormalised[static_cast<size_t>(targetChoice - 1)];
-    if (!assigned) { animated.store(-1.0f, std::memory_order_relaxed); return baseValue; }
+    const float envAmount = envAmounts[static_cast<size_t>(targetChoice)];
+    const bool envAssigned = envAmount != 0.0f;
+    if (!assigned && !envAssigned) { animated.store(-1.0f, std::memory_order_relaxed); return baseValue; }
     const float base = juce::jlimit(0.0f, 1.0f, parameter->convertTo0to1(baseValue));
     const int selectorChoiceCount = sequencerSelectorChoiceCounts[static_cast<size_t>(targetChoice - 1)];
-    const float value = targetChoice == afterglow::sequencer::bypassTargetChoice
+    float value = targetChoice == afterglow::sequencer::bypassTargetChoice
         ? afterglow::sequencer::combineBypassAsPower(base, frames)
         : afterglow::sequencer::combineModulation(base, frames, targetChoice, selectorChoiceCount);
+    if (envAssigned)
+    {
+        if (selectorChoiceCount == 0)
+            value = afterglow::envelope::modulate(value,envBlockLevel,envAmount);
+        else if (std::abs(envAmount)>=0.5f)
+        {
+            const bool on=(envBlockLevel>=0.5f)==(envAmount>0.0f);
+            value=(on != (targetChoice==afterglow::sequencer::bypassTargetChoice)) ? 1.0f : 0.0f;
+        }
+    }
     const float actual = parameter->convertFrom0to1(value);
     animated.store(selectorChoiceCount > 0 ? parameter->convertTo0to1(actual) : value, std::memory_order_relaxed);
     return actual;
@@ -1861,7 +2032,8 @@ std::optional<float> AfterglowAudioProcessor::getSequencerAnimatedNormalised(con
 {
     const int choice = afterglow::sequencer::targetChoiceForParameter(parameterId);
     if (choice <= 0 || choice > static_cast<int>(sequencerAnimatedNormalised.size())
-        || load(masterSequencerEnabled) < 0.5f || !isSequencerTargetAssigned(choice)
+        || (!(load(masterSequencerEnabled) >= 0.5f && isSequencerTargetAssigned(choice))
+            && !(isEnvelopeEffective() && isEnvelopeTargetAssigned(choice)))
         || lastCallbackWasBypassed.load(std::memory_order_relaxed)) return std::nullopt;
     const auto lastCallback = lastProcessBlockMs.load(std::memory_order_relaxed);
     if (lastCallback == 0 || juce::Time::getMillisecondCounter() - lastCallback > 250u) return std::nullopt;
@@ -2449,6 +2621,22 @@ void AfterglowAudioProcessor::initialiseSmoother(LinearSmoother& smoother, float
     smoother.setCurrentAndTargetValue(value);
 }
 
+void AfterglowAudioProcessor::resetEnvelopeState() noexcept
+{
+    envDetector.reset();
+    envTriggerEdges.reset();
+    envCoefficientSettings.fill(-1000.0f);
+    envAmounts.fill(0);
+    envBlockLevel=0;
+    envWasActive=false;
+    envEffective.store(false,std::memory_order_relaxed);
+    envExternalSelected.store(load(envControls[7])>=0.5f,std::memory_order_relaxed);
+    envHistoryCounter=0;
+    envDetectedPeak=0;
+    for(auto& cell:envHistory) cell.store(0,std::memory_order_relaxed);
+    envHistoryWrite.store(0,std::memory_order_release);
+}
+
 void AfterglowAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
 {
     juce::ignoreUnused(samplesPerBlock);
@@ -2502,6 +2690,8 @@ void AfterglowAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlo
     previousFreezeRequest = false;
     freezeExpiredGeneration.store(0, std::memory_order_release);
     bankClocks = {};
+    midiPhrases.reset();
+    resetEnvelopeState();
     previousFrames = {};
     sequencerGateEnvelopes.reset();
     sequencerDisplaySteps.store(0, std::memory_order_relaxed);
@@ -2926,7 +3116,8 @@ double AfterglowAudioProcessor::getTailLengthSeconds() const
 {
     if (load(raw.freeze) > 0.5f
         || (load(masterSequencerEnabled) >= 0.5f
-            && isSequencerTargetAssigned(afterglow::sequencer::freezeSwitchTargetChoice)))
+            && isSequencerTargetAssigned(afterglow::sequencer::freezeSwitchTargetChoice))
+        || (load(envControls[6]) >= 0.5f && isEnvelopeTargetAssigned(afterglow::sequencer::freezeSwitchTargetChoice)))
         return 1200.0;
 
     const auto feedback = feedbackGainForPercentage(load(raw.feedback));
@@ -3227,6 +3418,8 @@ void AfterglowAudioProcessor::resetProcessingState() noexcept
     diffusionWritePosition.fill(0);
     previousFreezeRequest = false;
     bankClocks = {};
+    midiPhrases.reset();
+    resetEnvelopeState();
     previousFrames = {};
     sequencerGateEnvelopes.reset();
     sequencerDisplaySteps.store(0, std::memory_order_relaxed);
@@ -3906,11 +4099,39 @@ void AfterglowAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
     else cycleTransport.reset();
 
     using namespace afterglow::sequencer;
+    using dca::sequencerTrigger::Mode;
+    using dca::sequencerTrigger::isStep;
+    using dca::sequencerTrigger::isPlayed;
+    using dca::sequencerTrigger::usesEnvelope;
+    const bool midiInitiallyHeld = midiPhrases.held>0;
+    int midiRises=0, lastPhraseOffset=0, lastNoteOffset=-1, lastReleaseOffset=sampleCount;
+    for (const auto metadata : midi)
+    {
+        const auto message=metadata.getMessage();
+        const int offset=juce::jlimit(0,sampleCount-1,metadata.samplePosition);
+        if(message.isNoteOn())
+        {
+            lastNoteOffset=offset;
+            if(midiPhrases.noteOn(message.getChannel(),message.getNoteNumber()))
+            { ++midiRises; lastPhraseOffset=offset; lastReleaseOffset=sampleCount; }
+        }
+        else if(message.isNoteOff() || message.isAllNotesOff() || message.isAllSoundOff())
+        {
+            const bool wasHeld=midiPhrases.held>0;
+            if(message.isNoteOff()) midiPhrases.noteOff(message.getChannel(),message.getNoteNumber());
+            else midiPhrases.allOff(message.getChannel());
+            if(wasHeld && midiPhrases.held==0) lastReleaseOffset=offset;
+        }
+    }
+    // Detector runs after current sequencer frames: consume the previous
+    // callback's complete envelope-edge summary to avoid a modulation cycle.
+    const int envRises=envTriggerEdges.rises;
+    const bool envelopeHigh=envTriggerEdges.high;
     const bool masterEnabled = load(masterSequencerEnabled) >= 0.5f;
     const int gateMode = juce::jlimit(
         0, afterglow::sequencer::gateModeCount - 1, juce::roundToInt(load(raw.sequencerGateMode)));
     const bool gateEnabled = afterglow::sequencer::gateModeEnabled(gateMode);
-    struct GateClock { bool enabled = false, once = false, running = false; double phase = 0.0, increment = 0.0; int length = 32, first = 0, last = 31; Direction direction = Direction::loop; } gateClock;
+    struct GateClock { bool enabled=false, once=false, running=false, stepped=false; double phase=0.0, increment=0.0, stepBase=0.0; int length=32, first=0, last=31, from=0, until=0; Direction direction=Direction::loop; } gateClock;
     std::array<int, bankCount> displaySteps { -1, -1, -1 };
     // Snapshot all slot choices once per block, including disabled banks/targets.
     // Even if a host writes a structural choice directly, only one owner may modulate.
@@ -3925,6 +4146,7 @@ void AfterglowAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
             if (priorFrames[static_cast<size_t>(bank)][choice].assigned && owners[choice].bank != bank)
                 priorFrames[static_cast<size_t>(bank)][choice] = {};
     std::array<ModulationFrame, bankCount> frames {};
+    std::array<bool, targets.size()+1> hardTargets {};
     for (int bank = 0; bank < bankCount; ++bank)
     {
         const auto& bankRaw = bankPointers(bank);
@@ -3934,68 +4156,52 @@ void AfterglowAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
         const bool clockEnabled = sequenceEnabled || (bank == 0 && gateEnabled);
         if (!clockEnabled)
         {
-            clock.heldNotes = 0; clock.onceRunning = false;
+            clock.suspend();
             continue;
         }
-        const bool hostSync = load(bankRaw.sequencerHostSync) >= 0.5f;
-        const auto direction = static_cast<afterglow::sequencer::Direction>(
-            juce::jlimit(0, 5, static_cast<int>(std::lround(
-                load(bankRaw.sequencerDirection)))));
-
+        const bool hostSync=load(bankRaw.sequencerHostSync)>=0.5f;
+        auto direction=static_cast<Direction>(juce::jlimit(0,5,juce::roundToInt(load(bankRaw.sequencerDirection))));
+        auto mode=static_cast<Mode>(juce::jlimit(0,4,juce::roundToInt(load(bankRaw.sequencerDirectionMode))));
+        if(direction==Direction::played)
+        {
+            // Legacy host automation can still address the reserved old index.
+            direction=Direction::loop;
+            if(mode==Mode::normal) mode=Mode::played;
+        }
+        const bool changed=clock.select(mode,static_cast<int>(direction));
+        const bool onceMode=direction==Direction::once;
+        const bool stepMode=isStep(mode);
+        const bool playedMode=isPlayed(mode);
+        const bool envMode=usesEnvelope(mode);
         juce::Optional<juce::AudioPlayHead::PositionInfo> hostPosition;
-        if (clockEnabled && hostSync
-            && direction != afterglow::sequencer::Direction::played)
-            if (auto* playhead = getPlayHead())
-                hostPosition = playhead->getPosition();
-        double bpm = 120.0;
-        if (hostPosition.hasValue())
-            if (const auto hostBpm = hostPosition->getBpm())
-                if (std::isfinite(*hostBpm) && *hostBpm > 0.0)
-                    bpm = juce::jlimit(10.0, 1000.0, *hostBpm);
-
-        const bool onceMode = direction == afterglow::sequencer::Direction::once;
-        int onceTriggerOffset = 0;
-        bool phraseTriggered = false;
-        if (! onceMode)
-            clock.onceRunning = false;
-        if (clockEnabled && onceMode)
-        {
-            for (const auto metadata : midi)
-                if (metadata.getMessage().isNoteOn())
-                {
-                    phraseTriggered = true;
-                    onceTriggerOffset = juce::jlimit(0, sampleCount - 1, metadata.samplePosition);
-                }
-            if (phraseTriggered)
-            {
-                clock.onceRunning = true;
-            }
-        }
-        if (clockEnabled && direction == afterglow::sequencer::Direction::played)
-        {
-            for (const auto metadata : midi)
-            {
-                const auto message = metadata.getMessage();
-                if (message.isNoteOn())
-                {
-                    if (clock.heldNotes == 0)
-                        phraseTriggered = true;
-                    ++clock.heldNotes;
-                }
-                else if (message.isNoteOff())
-                    clock.heldNotes = juce::jmax(0, clock.heldNotes - 1);
-                else if (message.isAllNotesOff() || message.isAllSoundOff())
-                    clock.heldNotes = 0;
-            }
-        }
-        else
-            clock.heldNotes = 0;
+        if(hostSync)
+            if(auto* playhead=getPlayHead()) hostPosition=playhead->getPosition();
+        double bpm=120.0;
+        if(hostPosition.hasValue())
+            if(const auto hostBpm=hostPosition->getBpm())
+                if(std::isfinite(*hostBpm) && *hostBpm>0.0) bpm=juce::jlimit(10.0,1000.0,*hostBpm);
+        const bool sourceHigh=envMode?envelopeHigh:midiPhrases.held>0;
+        const int rises=envMode?envRises:midiRises;
+        const int triggerOffset=envMode?0:lastPhraseOffset;
+        const bool phraseTriggered=playedMode && (rises>0 || (changed && sourceHigh));
+        const bool normalOnceTriggered=mode==Mode::normal && onceMode && lastNoteOffset>=0;
+        if(normalOnceTriggered || phraseTriggered) clock.onceRunning=true;
+        if(!onceMode) clock.onceRunning=false;
+        const auto previousTick=clock.stepTick;
+        const double previousElapsed=clock.stepElapsed;
+        if(stepMode) clock.advanceSteps(rises);
+        const bool playedDuring=sourceHigh || (!envMode && (midiInitiallyHeld || rises>0))
+            || (envMode && rises>0);
+        const bool clockRunning=stepMode ? clock.stepTick>=0
+            : playedMode ? playedDuring && (!onceMode || clock.onceRunning)
+            : !onceMode || clock.onceRunning;
+        clock.sourceHeld=sourceHigh;
 
         std::array<float, afterglow::sequencer::stepCount> steps {};
         const bool bipolar = sequenceEnabled && load(bankRaw.sequencerBipolar) >= 0.5f;
         const bool unipolarNegative = sequenceEnabled && ! bipolar
             && load(bankRaw.sequencerUnipolarNegative) >= 0.5f;
-        const bool sequenceModulating = sequenceEnabled && (! onceMode || clock.onceRunning);
+        const bool sequenceModulating = sequenceEnabled && clockRunning;
         const auto modulatedPrevious = [this, bank, sequenceModulating, &priorFrames](int target, const std::atomic<float>* parameter)
         {
             const float base = load(parameter);
@@ -4030,26 +4236,25 @@ void AfterglowAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
         const double beatsPerStep = afterglow::sequencer::beatsForRate(rate);
         const double phaseIncrement = bpm / (
             60.0 * beatsPerStep * currentSampleRate);
-        if (phraseTriggered)
-            clock.freePhase = onceMode ? -static_cast<double>(onceTriggerOffset) * phaseIncrement : 0.0;
-        double clockPhaseAtBlockStart = clock.freePhase;
-        double sequencePhase = clock.freePhase
-            + 0.5 * static_cast<double>(sampleCount) * phaseIncrement;
-        if (clockEnabled && hostSync
-            && direction != afterglow::sequencer::Direction::played && ! onceMode
-            && hostPosition.hasValue())
-            if (const auto ppq = hostPosition->getPpqPosition())
-                if (std::isfinite(*ppq))
-                {
-                    sequencePhase = *ppq / beatsPerStep;
-                    clockPhaseAtBlockStart = sequencePhase;
-                }
-        if (clockEnabled && (! onceMode || clock.onceRunning))
-            clock.freePhase += static_cast<double>(sampleCount) * phaseIncrement;
-        if (! onceMode && clock.freePhase > 1048576.0)
-            clock.freePhase = std::fmod(
-                clock.freePhase,
-                static_cast<double>(afterglow::sequencer::stepCount * 8));
+        if(normalOnceTriggered || phraseTriggered)
+            clock.freePhase=-static_cast<double>(normalOnceTriggered?lastNoteOffset:triggerOffset)*phaseIncrement;
+        double clockPhaseAtBlockStart=clock.freePhase;
+        double sequencePhase=clock.freePhase+0.5*static_cast<double>(sampleCount)*phaseIncrement;
+        int activeFrom=0, activeUntil=sampleCount;
+        if(playedMode)
+        {
+            if(phraseTriggered) activeFrom=triggerOffset;
+            if(!envMode && !sourceHigh) activeUntil=lastReleaseOffset;
+            if(activeUntil>activeFrom)
+                sequencePhase=clock.freePhase+0.5*static_cast<double>(activeFrom+activeUntil)*phaseIncrement;
+        }
+        if(mode==Mode::normal && hostSync && !onceMode && hostPosition.hasValue())
+            if(const auto ppq=hostPosition->getPpqPosition())
+                if(std::isfinite(*ppq)){sequencePhase=*ppq/beatsPerStep; clockPhaseAtBlockStart=sequencePhase;}
+        if(clockRunning && !stepMode)
+            clock.freePhase+=static_cast<double>(playedMode?activeUntil:sampleCount)*phaseIncrement;
+        if(!onceMode && clock.freePhase>1048576.0)
+            clock.freePhase=std::fmod(clock.freePhase,static_cast<double>(stepCount*8));
 
         const int firstStep = juce::jlimit(
             1, afterglow::sequencer::stepCount - 1,
@@ -4067,14 +4272,28 @@ void AfterglowAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
             afterglow::sequencer::sequencerReleaseTargetChoice,
             bankRaw.sequencerRelease));
         const int onceLength = lastStep - firstStep + 1;
-        const bool onceBlockRunning = onceMode && clock.onceRunning;
-        const bool sequenceActive = sequenceEnabled && (! onceMode ||
-            (onceBlockRunning && afterglow::sequencer::oncePhaseActive(sequencePhase, onceLength)));
-        if (onceBlockRunning && clock.freePhase >= onceLength)
-            clock.onceRunning = false;
-        float canonical = onceMode ? 0.5f : 1.0f;
-        if (sequenceActive)
-            canonical = afterglow::sequencer::evaluate(steps, sequencePhase, firstStep, lastStep, direction, attack, release);
+        double stepBase=0.0;
+        if(stepMode && clock.stepTick>=0)
+        {
+            const int cycle=direction==Direction::bounce?2*(onceLength-1):direction==Direction::random?8*onceLength:onceLength;
+            clock.constrainStep(onceLength,cycle,onceMode);
+            const bool finishedOnce=onceMode && previousTick>=onceLength-1;
+            if(finishedOnce) clock.stepElapsed=previousElapsed;
+            stepBase=static_cast<double>(clock.stepTick);
+            sequencePhase=stepBase;
+            if(rises>0 && !finishedOnce) activeFrom=triggerOffset;
+            clockPhaseAtBlockStart=stepBase+clock.stepElapsed-static_cast<double>(activeFrom)*phaseIncrement;
+            clock.stepElapsed=(std::min)(0.999999,clock.stepElapsed+static_cast<double>(sampleCount-activeFrom)*phaseIncrement);
+        }
+        const bool onceBlockRunning=onceMode && clock.onceRunning;
+        const bool inRange=!onceMode || stepMode || (onceBlockRunning && oncePhaseActive(sequencePhase,onceLength));
+        const bool sequenceActive=sequenceEnabled && clockRunning && inRange && activeUntil>activeFrom;
+        if(onceBlockRunning && !stepMode && clock.freePhase>=onceLength) clock.onceRunning=false;
+        if(playedMode && !sourceHigh) clock.onceRunning=false;
+        float canonical=onceMode?0.5f:1.0f;
+        if(sequenceActive)
+            canonical=afterglow::sequencer::evaluate(steps,sequencePhase,firstStep,lastStep,direction,
+                stepMode?0.0f:attack,stepMode?0.0f:release);
         auto& frame = frames[static_cast<size_t>(bank)];
         if (sequenceActive)
             for (size_t slot = 0; slot < bankRaw.sequencerTargets.size(); ++slot)
@@ -4088,19 +4307,20 @@ void AfterglowAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
                 float value = canonical;
                 const float phase = load(bankRaw.sequencerTargetPhase[slot]);
                 if (phase > 0.0f && phase < 1.0f)
-                    value = afterglow::sequencer::evaluate(steps, afterglow::sequencer::phaseWithTargetOffset(sequencePhase, onceLength, direction, phase), firstStep, lastStep, direction, attack, release);
+                    value = afterglow::sequencer::evaluate(steps, afterglow::sequencer::phaseWithTargetOffset(sequencePhase, onceLength, direction, phase), firstStep, lastStep, direction, stepMode?0.0f:attack, stepMode?0.0f:release);
                 destination = { value, load(bankRaw.sequencerTargetDepth[slot]), true, bipolar, unipolarNegative };
+                hardTargets[static_cast<size_t>(choice)] = destination.depth > 0.0f
+                    && (stepMode || (attack <= 0.000001f && release <= 0.000001f));
             }
         // Display every bank at the final sample, like Gate, independently of
         // the block-rate modulation evaluation. Each bank retains its own clock.
-        const double displayPhase = clockPhaseAtBlockStart
-            + static_cast<double>(sampleCount - 1) * phaseIncrement;
-        displaySteps[static_cast<size_t>(bank)] = sequenceEnabled && (! onceMode || (onceBlockRunning
-            && afterglow::sequencer::oncePhaseActive(displayPhase, onceLength)))
-            ? firstStep + afterglow::sequencer::positionForPhase(displayPhase, onceLength, direction).current
-            : -1;
-        if (bank == 0)
-            gateClock = { gateEnabled, onceMode, onceBlockRunning, clockPhaseAtBlockStart, phaseIncrement, onceLength, firstStep, lastStep, direction };
+        const double displayPhase=stepMode?stepBase:clockPhaseAtBlockStart+static_cast<double>(sampleCount-1)*phaseIncrement;
+        const bool displayActive=sequenceEnabled && clockRunning && (!playedMode || sourceHigh)
+            && (!onceMode || stepMode || oncePhaseActive(displayPhase,onceLength));
+        displaySteps[static_cast<size_t>(bank)]=displayActive?firstStep+afterglow::sequencer::positionForPhase(displayPhase,onceLength,direction).current:-1;
+        if(bank==0)
+            gateClock={gateEnabled,onceMode&&!stepMode,clockRunning,stepMode,clockPhaseAtBlockStart,phaseIncrement,stepBase,
+                onceLength,firstStep,lastStep,activeFrom,activeUntil,direction};
     }
     previousFrames = frames;
     for (size_t target = 1; target <= sequencerAnimatedNormalised.size(); ++target)
@@ -4111,6 +4331,77 @@ void AfterglowAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
     }
     const auto sequenced = [this, &frames](int target, const std::atomic<float>* parameter)
     { return applySequencerFrames(target, load(parameter), frames); };
+    // Evaluate envelope controls AFTER the sequencer, then scan only the
+    // chosen input bus before writing any output. Never feed ENV back to
+    // sequencer or ENV controls. Effect destinations combine in that order.
+    envAmounts.fill(0.0f);
+    envTriggerEdges.beginBlock();
+    const bool envOn=sequenced(envEnabledTargetChoice,envControls[6])>=0.5f;
+    const bool external=sequenced(envExternalTargetChoice,envControls[7])>=0.5f;
+    const bool sideAvailable=getBusCount(true)>1 && getChannelCountOfBus(true,1)>0
+        && buffer.getNumChannels() >= getTotalNumInputChannels();
+    envExternalAvailable.store(sideAvailable,std::memory_order_relaxed);
+    envExternalSelected.store(external,std::memory_order_relaxed);
+    const bool envActive=envOn && (!external || sideAvailable);
+    envEffective.store(envActive,std::memory_order_relaxed);
+    const float sens=sequenced(envSensitivityTargetChoice,envControls[0]);
+    const float att=sequenced(envAttackTargetChoice,envControls[1]);
+    const float rel=sequenced(envReleaseTargetChoice,envControls[2]);
+    const float hp=sequenced(envHPTargetChoice,envControls[3]);
+    const float lp=sequenced(envLPTargetChoice,envControls[4]);
+    const float depth=sequenced(envDepthTargetChoice,envControls[5])*0.01f;
+    if (envActive)
+    {
+        if (!envWasActive || external!=envLastExternal) { envDetector.reset(); envTriggerEdges.reset(); envDetectedPeak=0; envHistoryCounter=0; }
+        if (sens != envCoefficientSettings[0]) envGain = juce::Decibels::decibelsToGain(sens);
+        if (att != envCoefficientSettings[1]) envAttackCoefficient = afterglow::envelope::timeCoefficient(att,currentSampleRate);
+        if (rel != envCoefficientSettings[2]) envReleaseCoefficient = afterglow::envelope::timeCoefficient(rel,currentSampleRate);
+        if (hp != envCoefficientSettings[3]) envHPCoefficient = onePoleCoefficient(hp,currentSampleRate);
+        if (lp != envCoefficientSettings[4]) envLPCoefficient = onePoleCoefficient(lp,currentSampleRate);
+        envCoefficientSettings = { sens, att, rel, hp, lp };
+        const bool highPass = hp > 20, lowPass = lp < 20000;
+        const auto input=getBusBuffer(buffer,true,external?1:0);
+        const auto* inL=input.getReadPointer(0);
+        const auto* inR=input.getNumChannels()>1?input.getReadPointer(1):inL;
+        const unsigned graphPeriod=static_cast<unsigned>(juce::jmax(1.0,currentSampleRate/100.0));
+        for(int sample=0;sample<sampleCount;++sample)
+        {
+            float detected=0;
+            envBlockLevel=envDetector.step(inL[sample], inR[sample], envHPCoefficient, envLPCoefficient,
+                highPass, lowPass, envGain, envAttackCoefficient, envReleaseCoefficient, detected);
+            envTriggerEdges.observe(envBlockLevel);
+            envDetectedPeak=juce::jmax(envDetectedPeak,detected);
+            if (++envHistoryCounter>=graphPeriod)
+            {
+                envHistoryCounter=0;
+                const auto write=envHistoryWrite.load(std::memory_order_relaxed);
+                envHistory[write % envHistory.size()].store(afterglow::envelope::pack(envDetectedPeak,envBlockLevel),std::memory_order_relaxed);
+                envHistoryWrite.store((write+1)%static_cast<unsigned>(envHistory.size()),std::memory_order_release);
+                envDetectedPeak=0;
+            }
+        }
+        std::array<bool,afterglow::sequencer::targets.size()+1> envOwned {};
+        for (size_t slot=0;slot<envChoices.size();++slot)
+        {
+            const int choice=juce::roundToInt(load(envChoices[slot]));
+            if (!isEnvelopeDestination(choice) || load(envEnabledSlots[slot])<0.5f) continue;
+            const auto key=static_cast<size_t>(canonicalTargetChoice(choice));
+            if (!envOwned[key]) { envOwned[key]=true; envAmounts[key]=depth*(2.0f*load(envDepths[slot])-1.0f); }
+        }
+    }
+    else
+    {
+        envBlockLevel=0;
+        envTriggerEdges.reset();
+        if (envWasActive)
+        {
+            envDetector.reset();
+            for (auto& cell:envHistory) cell.store(0,std::memory_order_relaxed);
+        }
+    }
+    envWasActive=envActive;
+    envLastExternal=external;
+
     const bool timesLinked = load(raw.link) > 0.5f;
     const bool leftSynced = load(raw.syncL) > 0.5f;
     const bool rightSynced = timesLinked
@@ -4122,8 +4413,7 @@ void AfterglowAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
         const auto& b = bankPointers(bank);
         const bool needsClock = (load(masterSequencerEnabled) >= 0.5f && load(b.sequencerEnabled) >= 0.5f)
             || (bank == 0 && afterglow::sequencer::gateModeEnabled(juce::roundToInt(load(raw.sequencerGateMode))));
-        sequenceUsesHostTempo = sequenceUsesHostTempo || (needsClock && load(b.sequencerHostSync) >= 0.5f
-            && juce::roundToInt(load(b.sequencerDirection)) != static_cast<int>(afterglow::sequencer::Direction::played));
+        sequenceUsesHostTempo = sequenceUsesHostTempo || (needsClock && load(b.sequencerHostSync) >= 0.5f);
     }
     juce::Optional<juce::AudioPlayHead::PositionInfo> hostPosition;
     if (leftSynced || rightSynced || multiTapSynced
@@ -4138,6 +4428,14 @@ void AfterglowAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
             if (std::isfinite(*hostBpm) && *hostBpm > 0.0)
                 bpm = juce::jlimit(10.0, 1000.0, *hostBpm);
 
+    // Do not impose the generic automation ramp on deliberately hard steps.
+    // Keep the delay transports, Freeze buffer transitions and engine crossfades.
+    const auto updateModulated = [](auto& smoother, float value, bool immediate)
+    {
+        if (immediate) smoother.setCurrentAndTargetValue(value);
+        else smoother.setTargetValue(value);
+    };
+    const auto hard = [&hardTargets](int choice) { return hardTargets[static_cast<size_t>(choice)]; };
     const auto sequencedDivision = [this, &frames](int target, const std::atomic<float>* parameter,
                                 juce::RangedAudioParameter* valueParameter, int family)
     {
@@ -4146,12 +4444,14 @@ void AfterglowAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
                 static_cast<int>(std::lround(applySequencerFrames(target, load(parameter), frames, valueParameter))));
         const auto list = afterglow::timing::catalogue(family);
         const auto base = static_cast<float>(list.toPosition(load(parameter)));
-        const float value = afterglow::sequencer::combineModulation(base, frames, target);
+        float value = afterglow::sequencer::combineModulation(base, frames, target);
+        const float envAmount = envAmounts[static_cast<size_t>(target)];
+        if (envAmount != 0.0f) value = afterglow::envelope::modulate(value, envBlockLevel, envAmount);
         const int chosen = list.fromPosition(value);
         bool assigned = false;
         for (const auto& frame : frames) assigned = assigned || frame[static_cast<size_t>(target)].assigned;
         sequencerAnimatedNormalised[static_cast<size_t>(target - 1)].store(
-            assigned ? valueParameter->convertTo0to1(static_cast<float>(chosen)) : -1.0f, std::memory_order_relaxed);
+            (assigned || envAmount != 0.0f) ? valueParameter->convertTo0to1(static_cast<float>(chosen)) : -1.0f, std::memory_order_relaxed);
         return chosen;
     };
     const int familyL = juce::roundToInt(load(raw.timingFamilyL));
@@ -4215,12 +4515,12 @@ void AfterglowAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
         targetTapDelay[tap] = juce::jlimit(
             1.0f, maximumDelaySamples,
             tapMs * static_cast<float>(currentSampleRate * 0.001));
-        multiTapPanValue[tap].setTargetValue(juce::jlimit(
+        updateModulated(multiTapPanValue[tap], juce::jlimit(
             -1.0f, 1.0f,
-            sequenced(tapTarget + 1, raw.tapPan[tap]) * 0.01f));
-        multiTapLevelValue[tap].setTargetValue(juce::jlimit(
+            sequenced(tapTarget + 1, raw.tapPan[tap]) * 0.01f), hard(tapTarget + 1));
+        updateModulated(multiTapLevelValue[tap], juce::jlimit(
             0.0f, 1.0f,
-            sequenced(tapTarget + 2, raw.tapLevel[tap]) * 0.01f));
+            sequenced(tapTarget + 2, raw.tapLevel[tap]) * 0.01f), hard(tapTarget + 2));
         multiTapEnabledValue[tap].setTargetValue(
             load(raw.tapEnabled[tap]) > 0.5f ? 1.0f : 0.0f);
     }
@@ -4230,16 +4530,17 @@ void AfterglowAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
         juce::jlimit(0.0f, 0.5f, sequenced(cycleOverlapTargetChoice, raw.cycleOverlap) * 0.01f),
         juce::jmax(1, juce::roundToInt(currentSampleRate * 0.001))
     };
-    cyclePanValue.setTargetValue(juce::jlimit(-1.0f, 1.0f, sequenced(cyclePanTargetChoice, raw.cyclePan) * 0.01f));
+    updateModulated(cyclePanValue, juce::jlimit(-1.0f, 1.0f, sequenced(cyclePanTargetChoice, raw.cyclePan) * 0.01f), hard(cyclePanTargetChoice));
     const bool multiTapTarget = load(raw.multiTap) > 0.5f
                              && selectedMode != ModeIndex::twinTape;
     for (size_t tap = 0; tap < multiTapCount; ++tap)
-        multiTapDelayValue[tap].setTargetValue(targetTapDelay[tap]);
+        updateModulated(multiTapDelayValue[tap], targetTapDelay[tap], selectedMode == 0 && hard(3 + static_cast<int>(tap)*3));
     multiTapBlend.setTargetValue(multiTapTarget ? 1.0f : 0.0f);
 
     bool freezeIsSequenced = false;
     for (const auto& frame : frames)
         freezeIsSequenced = freezeIsSequenced || frame[static_cast<size_t>(afterglow::sequencer::freezeSwitchTargetChoice)].assigned;
+    freezeIsSequenced = freezeIsSequenced || envAmounts[static_cast<size_t>(afterglow::sequencer::freezeSwitchTargetChoice)] != 0.0f;
     const bool freezeRequested = sequenced(afterglow::sequencer::freezeSwitchTargetChoice, raw.freeze) >= 0.5f;
     if (freezeRequested && ! previousFreezeRequest)
         freezeGeneration.fetch_add(1, std::memory_order_acq_rel);
@@ -4254,71 +4555,81 @@ void AfterglowAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
     freezeDuration.beginBlock(freezeRequested, load(raw.freezeTime),
         currentSampleRate, freezeGeneration.load(std::memory_order_acquire),
         freezeSync, bpm, freezeBeatsPerBar);
-    setDigitalDelayTarget(0, straightTargetDelay[0]);
-    setDigitalDelayTarget(1, straightTargetDelay[1]);
+    for (int channel = 0; channel < delayChannelCount; ++channel)
+    {
+        const auto index = static_cast<size_t>(channel);
+        if (selectedMode == 0
+            && hard(channel == 0 || timesLinked ? 1 : 2))
+        {
+            auto& state = digitalDelay[index];
+            state.previousDelaySamples = state.targetDelaySamples = state.requestedDelaySamples = straightTargetDelay[index];
+            state.crossfade = 1.0f;
+        }
+        else setDigitalDelayTarget(channel, straightTargetDelay[index]);
+    }
     tapeDelayL.setTargetValue(straightTargetDelay[0]);
     tapeDelayR.setTargetValue(straightTargetDelay[1]);
 
-    feedbackValue.setTargetValue(feedbackGainForPercentage(
-        sequenced(15, raw.feedback)));
+    updateModulated(feedbackValue, feedbackGainForPercentage(
+        sequenced(15, raw.feedback)), hard(15));
     echoOffsetValue.setTargetValue(juce::jlimit(
         0.0f, 1.0f, load(raw.echoOffset) * 0.01f));
-    crossValue.setTargetValue(juce::jlimit(
-        0.0f, 1.0f, sequenced(16, raw.cross) * 0.01f));
+    updateModulated(crossValue, juce::jlimit(
+        0.0f, 1.0f, sequenced(16, raw.cross) * 0.01f), hard(16));
     pingPongValue.setTargetValue(load(raw.pingPong) > 0.5f ? 1.0f : 0.0f);
     ratioStyleValue.setTargetValue(
         selectedDelayStyle == DelayStyleIndex::ratio ? 1.0f : 0.0f);
-    spreadValue.setTargetValue(juce::jlimit(
-        -1.0f, 1.0f, sequenced(17, raw.spread) * 0.01f));
-    duckAmountValue.setTargetValue(juce::jlimit(
-        0.0f, 1.0f, sequenced(18, raw.duck) * 0.01f));
-    duckAttackCoefficientValue.setTargetValue(
-        envelopeCoefficient(sequenced(19, raw.duckAttack), currentSampleRate));
-    duckReleaseCoefficientValue.setTargetValue(
-        envelopeCoefficient(sequenced(20, raw.duckRelease), currentSampleRate));
-    diffusionAmountValue.setTargetValue(
+    updateModulated(spreadValue, juce::jlimit(
+        -1.0f, 1.0f, sequenced(17, raw.spread) * 0.01f), hard(17));
+    updateModulated(duckAmountValue, juce::jlimit(
+        0.0f, 1.0f, sequenced(18, raw.duck) * 0.01f), hard(18));
+    updateModulated(duckAttackCoefficientValue, 
+        envelopeCoefficient(sequenced(19, raw.duckAttack), currentSampleRate), hard(19));
+    updateModulated(duckReleaseCoefficientValue, 
+        envelopeCoefficient(sequenced(20, raw.duckRelease), currentSampleRate), hard(20));
+    updateModulated(diffusionAmountValue, 
         juce::jlimit(0.0f, 1.0f,
-                     sequenced(21, raw.diffusionAmount) * 0.01f));
-    diffusionSizeValue.setTargetValue(
+                     sequenced(21, raw.diffusionAmount) * 0.01f), hard(21));
+    updateModulated(diffusionSizeValue, 
         juce::jlimit(0.0f, 1.0f,
-                     sequenced(22, raw.diffusionSize) * 0.01f));
+                     sequenced(22, raw.diffusionSize) * 0.01f), hard(22));
     const float modulationAmount = juce::jlimit(
         0.0f, 1.0f, sequenced(23, raw.modulationAmount) * 0.01f);
-    modulationAmountValue.setTargetValue(
+    updateModulated(modulationAmountValue, 
         modulationAmount * modulationAmount
             * static_cast<float>(currentSampleRate
-                                * maximumModulationDelaySeconds));
-    modulationRateValue.setTargetValue(
-        juce::jlimit(0.02f, 10.0f, sequenced(24, raw.modulationRate)));
+                                * maximumModulationDelaySeconds), hard(23));
+    updateModulated(modulationRateValue, 
+        juce::jlimit(0.02f, 10.0f, sequenced(24, raw.modulationRate)), hard(24));
     const float pitchShiftSemitones = juce::jlimit(
         -maximumPitchShiftSemitones, maximumPitchShiftSemitones,
         sequenced(25, raw.pitchShift));
     const float pitchDetuneSemitones = juce::jlimit(
         -maximumPitchDetuneSemitones, maximumPitchDetuneSemitones,
         sequenced(26, raw.pitchDetune));
-    pitchRatioL.setTargetValue(pitchRatioForSemitones(
-        pitchShiftSemitones - pitchDetuneSemitones * 0.5f));
-    pitchRatioR.setTargetValue(pitchRatioForSemitones(
-        pitchShiftSemitones + pitchDetuneSemitones * 0.5f));
-    detuneRatioL.setTargetValue(pitchRatioForSemitones(
-        -pitchDetuneSemitones * 0.5f));
-    detuneRatioR.setTargetValue(pitchRatioForSemitones(
-        pitchDetuneSemitones * 0.5f));
+    updateModulated(pitchRatioL, pitchRatioForSemitones(
+        pitchShiftSemitones - pitchDetuneSemitones * 0.5f), hard(25) || hard(26));
+    updateModulated(pitchRatioR, pitchRatioForSemitones(
+        pitchShiftSemitones + pitchDetuneSemitones * 0.5f), hard(25) || hard(26));
+    updateModulated(detuneRatioL, pitchRatioForSemitones(
+        -pitchDetuneSemitones * 0.5f), hard(26));
+    updateModulated(detuneRatioR, pitchRatioForSemitones(
+        pitchDetuneSemitones * 0.5f), hard(26));
     updateGhostOscillatorIncrements(sequenced(27, raw.ghostShift),
                                     sequenced(28, raw.ghostDetune));
-    phaserResonanceValue.setTargetValue(juce::jlimit(
-        0.0f, 1.0f, sequenced(29, raw.phaserResonance) * 0.01f));
-    phaserStageValue.setTargetValue(juce::jlimit(
-        2.0f, 12.0f, sequenced(30, raw.phaserStages)));
-    pitchMixValue.setTargetValue(juce::jlimit(
-        0.0f, 1.0f, sequenced(31, raw.pitchMix) * 0.01f));
-    mixValue.setTargetValue(juce::jlimit(
-        0.0f, 1.0f, sequenced(32, raw.mix) * 0.01f));
-    outputGainValue.setTargetValue(juce::Decibels::decibelsToGain(
-        sequenced(35, raw.output)));
-    bypassValue.setTargetValue(sequenced(afterglow::sequencer::bypassTargetChoice, raw.bypass) >= 0.5f ? 1.0f : 0.0f);
-    driveValue.setTargetValue(juce::jlimit(
-        0.0f, 1.0f, sequenced(36, raw.drive) * 0.01f));
+    updateModulated(phaserResonanceValue, juce::jlimit(
+        0.0f, 1.0f, sequenced(29, raw.phaserResonance) * 0.01f), hard(29));
+    updateModulated(phaserStageValue, juce::jlimit(
+        2.0f, 12.0f, sequenced(30, raw.phaserStages)), hard(30));
+    updateModulated(pitchMixValue, juce::jlimit(
+        0.0f, 1.0f, sequenced(31, raw.pitchMix) * 0.01f), hard(31));
+    updateModulated(mixValue, juce::jlimit(
+        0.0f, 1.0f, sequenced(32, raw.mix) * 0.01f), hard(32));
+    updateModulated(outputGainValue, juce::Decibels::decibelsToGain(
+        sequenced(35, raw.output)), hard(35));
+    updateModulated(bypassValue, sequenced(afterglow::sequencer::bypassTargetChoice, raw.bypass) >= 0.5f ? 1.0f : 0.0f, hard(bypassTargetChoice));
+    updateModulated(driveValue, juce::jlimit(
+        0.0f, 1.0f, sequenced(36, raw.drive) * 0.01f), hard(36));
 
     const std::array<float, delayChannelCount> twinSpeedCodes
     {
@@ -4367,20 +4678,20 @@ void AfterglowAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
         twinTapeSpeedValue[index].setTargetValue(speedRatio);
         twinTapeReverseValue[index].setTargetValue(
             speedCode <= 2 ? 1.0f : 0.0f);
-        twinTapeAgeValue[index].setTargetValue(headAge);
-        twinTapeShineCoefficientValue[index].setTargetValue(
-            onePoleCoefficient(shineCutoff, currentSampleRate));
-        twinTapeGainValue[index].setTargetValue(
+        updateModulated(twinTapeAgeValue[index], headAge, hard(index == 0 ? twinTapeAge1TargetChoice : twinTapeAge2TargetChoice));
+        updateModulated(twinTapeShineCoefficientValue[index], 
+            onePoleCoefficient(shineCutoff, currentSampleRate), hard(index == 0 ? twinTapeShine1TargetChoice : twinTapeShine2TargetChoice));
+        updateModulated(twinTapeGainValue[index], 
             juce::Decibels::decibelsToGain(
-                juce::jlimit(-12.0f, 12.0f, twinGainsDb[index])));
+                juce::jlimit(-12.0f, 12.0f, twinGainsDb[index])), hard(index == 0 ? twinTapeGain1TargetChoice : twinTapeGain2TargetChoice));
     }
 
     const auto wow = juce::jlimit(
         0.0f, 1.0f, sequenced(38, raw.wow) * 0.01f);
     const auto flutter = juce::jlimit(
         0.0f, 1.0f, sequenced(39, raw.flutter) * 0.01f);
-    wowDepthValue.setTargetValue(wow * wow * static_cast<float>(currentSampleRate * 0.010));
-    flutterDepthValue.setTargetValue(flutter * flutter * static_cast<float>(currentSampleRate * 0.0015));
+    updateModulated(wowDepthValue, wow * wow * static_cast<float>(currentSampleRate * 0.010), hard(38));
+    updateModulated(flutterDepthValue, flutter * flutter * static_cast<float>(currentSampleRate * 0.0015), hard(39));
 
     const float lowCutHz = selectedMode == ModeIndex::twinTape
         ? 10.0f : sequenced(33, raw.lowCut);
@@ -4388,12 +4699,12 @@ void AfterglowAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
         ? 20000.0f : sequenced(34, raw.highCut);
     const bool highpassEnabled = lowCutHz > 10.0f;
     const bool lowpassEnabled = highCutHz < 19999.0f;
-    lowpassCoefficientValue.setTargetValue(onePoleCoefficient(highCutHz, currentSampleRate));
-    highpassCoefficientValue.setTargetValue(onePoleCoefficient(lowCutHz, currentSampleRate));
+    updateModulated(lowpassCoefficientValue, onePoleCoefficient(highCutHz, currentSampleRate), hard(34));
+    updateModulated(highpassCoefficientValue, onePoleCoefficient(lowCutHz, currentSampleRate), hard(33));
 
     const auto age = juce::jlimit(
         0.0f, 1.0f, sequenced(37, raw.age) * 0.01f);
-    ageValue.setTargetValue(age);
+    updateModulated(ageValue, age, hard(37));
     const float averageDelayMs = (targetDelay[0] + targetDelay[1])
                                * 500.0f / static_cast<float>(currentSampleRate);
     const float tapeDelayWear = std::sqrt(juce::jlimit(0.0f, 1.0f,
@@ -4424,28 +4735,28 @@ void AfterglowAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
     const auto lofiLowpassHz = juce::jmap(lofiWear, 9000.0f, 2400.0f);
     const auto lofiHighpassHz = juce::jmap(lofiWear, 45.0f, 170.0f);
     const auto crystalAgeLowpassHz = juce::jmap(age * age, 20000.0f, 4200.0f);
-    tapeLowpassCoefficientValue.setTargetValue(onePoleCoefficient(tapeLowpassHz, currentSampleRate));
-    tapeHighpassCoefficientValue.setTargetValue(onePoleCoefficient(tapeHighpassHz, currentSampleRate));
-    tapeIILowpassCoefficientValue.setTargetValue(
-        onePoleCoefficient(tapeIILowpassHz, currentSampleRate));
-    tapeIIHighpassCoefficientValue.setTargetValue(
-        onePoleCoefficient(tapeIIHighpassHz, currentSampleRate));
-    colourLowpassCoefficientValue.setTargetValue(
-        onePoleCoefficient(colourLowpassHz, currentSampleRate));
-    colourHighpassCoefficientValue.setTargetValue(
-        onePoleCoefficient(colourHighpassHz, currentSampleRate));
-    chromeTapeLowpassCoefficientValue.setTargetValue(
-        onePoleCoefficient(chromeTapeLowpassHz, currentSampleRate));
-    chromeTapeHighpassCoefficientValue.setTargetValue(
-        onePoleCoefficient(chromeTapeHighpassHz, currentSampleRate));
-    hifiLowpassCoefficientValue.setTargetValue(onePoleCoefficient(hifiLowpassHz, currentSampleRate));
-    hifiHighpassCoefficientValue.setTargetValue(onePoleCoefficient(hifiHighpassHz, currentSampleRate));
-    ghostLowpassCoefficientValue.setTargetValue(onePoleCoefficient(ghostLowpassHz, currentSampleRate));
-    ghostHighpassCoefficientValue.setTargetValue(onePoleCoefficient(ghostHighpassHz, currentSampleRate));
-    lofiLowpassCoefficientValue.setTargetValue(onePoleCoefficient(lofiLowpassHz, currentSampleRate));
-    lofiHighpassCoefficientValue.setTargetValue(onePoleCoefficient(lofiHighpassHz, currentSampleRate));
-    crystalAgeLowpassCoefficientValue.setTargetValue(
-        onePoleCoefficient(crystalAgeLowpassHz, currentSampleRate));
+    updateModulated(tapeLowpassCoefficientValue, onePoleCoefficient(tapeLowpassHz, currentSampleRate), hard(37));
+    updateModulated(tapeHighpassCoefficientValue, onePoleCoefficient(tapeHighpassHz, currentSampleRate), hard(37));
+    updateModulated(tapeIILowpassCoefficientValue, 
+        onePoleCoefficient(tapeIILowpassHz, currentSampleRate), hard(37));
+    updateModulated(tapeIIHighpassCoefficientValue, 
+        onePoleCoefficient(tapeIIHighpassHz, currentSampleRate), hard(37));
+    updateModulated(colourLowpassCoefficientValue, 
+        onePoleCoefficient(colourLowpassHz, currentSampleRate), hard(37));
+    updateModulated(colourHighpassCoefficientValue, 
+        onePoleCoefficient(colourHighpassHz, currentSampleRate), hard(37));
+    updateModulated(chromeTapeLowpassCoefficientValue, 
+        onePoleCoefficient(chromeTapeLowpassHz, currentSampleRate), hard(37));
+    updateModulated(chromeTapeHighpassCoefficientValue, 
+        onePoleCoefficient(chromeTapeHighpassHz, currentSampleRate), hard(37));
+    updateModulated(hifiLowpassCoefficientValue, onePoleCoefficient(hifiLowpassHz, currentSampleRate), hard(37));
+    updateModulated(hifiHighpassCoefficientValue, onePoleCoefficient(hifiHighpassHz, currentSampleRate), hard(37));
+    updateModulated(ghostLowpassCoefficientValue, onePoleCoefficient(ghostLowpassHz, currentSampleRate), hard(37));
+    updateModulated(ghostHighpassCoefficientValue, onePoleCoefficient(ghostHighpassHz, currentSampleRate), hard(37));
+    updateModulated(lofiLowpassCoefficientValue, onePoleCoefficient(lofiLowpassHz, currentSampleRate), hard(37));
+    updateModulated(lofiHighpassCoefficientValue, onePoleCoefficient(lofiHighpassHz, currentSampleRate), hard(37));
+    updateModulated(crystalAgeLowpassCoefficientValue, 
+        onePoleCoefficient(crystalAgeLowpassHz, currentSampleRate), hard(37));
 
     for (int channel = 0; channel < delayChannelCount; ++channel)
     {
@@ -4461,14 +4772,14 @@ void AfterglowAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
         const float analogLowpassHz = juce::jmap(
             analogWear, 19000.0f, 4400.0f);
         const float analogHighpassHz = juce::jmap(age, 25.0f, 120.0f);
-        bbdLowpassCoefficientValue[index].setTargetValue(
-            onePoleCoefficient(bbdLowpassHz, currentSampleRate));
-        bbdHighpassCoefficientValue[index].setTargetValue(
-            onePoleCoefficient(bbdHighpassHz, currentSampleRate));
-        analogLowpassCoefficientValue[index].setTargetValue(
-            onePoleCoefficient(analogLowpassHz, currentSampleRate));
-        analogHighpassCoefficientValue[index].setTargetValue(
-            onePoleCoefficient(analogHighpassHz, currentSampleRate));
+        updateModulated(bbdLowpassCoefficientValue[index], 
+            onePoleCoefficient(bbdLowpassHz, currentSampleRate), hard(37));
+        updateModulated(bbdHighpassCoefficientValue[index], 
+            onePoleCoefficient(bbdHighpassHz, currentSampleRate), hard(37));
+        updateModulated(analogLowpassCoefficientValue[index], 
+            onePoleCoefficient(analogLowpassHz, currentSampleRate), hard(37));
+        updateModulated(analogHighpassCoefficientValue[index], 
+            onePoleCoefficient(analogHighpassHz, currentSampleRate), hard(37));
     }
 
     if (selectedMode != currentMode)
@@ -4727,11 +5038,11 @@ void AfterglowAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
         default:
             break;
     }
-    multiTapLowpassCoefficientValue.setTargetValue(
-        onePoleCoefficient(multiTapLowpassHz, currentSampleRate));
-    multiTapHighpassCoefficientValue.setTargetValue(
-        onePoleCoefficient(multiTapHighpassHz, currentSampleRate));
-    multiTapHeadroomValue.setTargetValue(multiTapHeadroom);
+    updateModulated(multiTapLowpassCoefficientValue, 
+        onePoleCoefficient(multiTapLowpassHz, currentSampleRate), hard(37));
+    updateModulated(multiTapHighpassCoefficientValue, 
+        onePoleCoefficient(multiTapHighpassHz, currentSampleRate), hard(37));
+    updateModulated(multiTapHeadroomValue, multiTapHeadroom, hard(37));
 
     const double wowIncrement = juce::MathConstants<double>::twoPi * 0.33 / currentSampleRate;
     const double flutterIncrement = juce::MathConstants<double>::twoPi * 5.2 / currentSampleRate;
@@ -4799,10 +5110,10 @@ void AfterglowAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
         raw.sequencerGateLongLength));
     const bool gateProcessing = gateEnabled || !sequencerGateEnvelopes.open();
     const double gateAttack = gateProcessing ? afterglow::sequencer::gateSmoothingCoefficient(
-        juce::jlimit(1.0f, 100.0f, sequenced(afterglow::sequencer::sequencerGateAttackTargetChoice,
+        juce::jlimit(0.0f, 100.0f, sequenced(afterglow::sequencer::sequencerGateAttackTargetChoice,
             raw.sequencerGateAttack)), currentSampleRate) : 0.0f;
     const double gateRelease = gateProcessing ? afterglow::sequencer::gateSmoothingCoefficient(
-        juce::jlimit(1.0f, 100.0f, sequenced(afterglow::sequencer::sequencerGateReleaseTargetChoice,
+        juce::jlimit(0.0f, 100.0f, sequenced(afterglow::sequencer::sequencerGateReleaseTargetChoice,
             raw.sequencerGateRelease)), currentSampleRate) : 0.0f;
     int gateActiveStep = -1;
 
@@ -4857,14 +5168,13 @@ void AfterglowAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
         if (gateEnabled)
         {
             gateActiveStep = -1;
-            if (gateClock.enabled && (! gateClock.once || (gateClock.running
-                && afterglow::sequencer::oncePhaseActive(gateClock.phase
-                    + static_cast<double>(sample) * gateClock.increment, gateClock.length))))
+            const double rawPhase=gateClock.phase+static_cast<double>(sample)*gateClock.increment;
+            const double gatePhase=gateClock.stepped?juce::jlimit(gateClock.stepBase,gateClock.stepBase+0.999999,rawPhase):rawPhase;
+            if(gateClock.enabled && gateClock.running && sample>=gateClock.from && sample<gateClock.until
+                && (!gateClock.once || afterglow::sequencer::oncePhaseActive(gatePhase,gateClock.length)))
             {
-                const auto position = afterglow::sequencer::positionForPhase(
-                    gateClock.phase
-                        + static_cast<double>(sample) * gateClock.increment,
-                    gateClock.last - gateClock.first + 1, gateClock.direction);
+                const auto position=afterglow::sequencer::positionForPhase(gatePhase,
+                    gateClock.last-gateClock.first+1,gateClock.direction);
                 gateActiveStep = gateClock.first + position.current;
                 gateTarget = afterglow::sequencer::gateStepTarget(
                     gateSteps[static_cast<size_t>(gateActiveStep)],
@@ -6902,6 +7212,9 @@ void AfterglowAudioProcessor::processBlockBypassed(
     lastProcessBlockMs.store(
         juce::Time::getMillisecondCounter(), std::memory_order_relaxed);
     lastCallbackWasBypassed.store(true, std::memory_order_relaxed);
+    midiPhrases.reset();
+    resetEnvelopeState();
+    bankClocks = {};
     sequencerDisplaySteps.store(0, std::memory_order_relaxed);
     captureMidiCC(midi);
     juce::AudioProcessor::processBlockBypassed(buffer, midi);
@@ -6932,6 +7245,8 @@ void AfterglowAudioProcessor::getStateInformation(juce::MemoryBlock& destination
     const juce::ScopedLock lock(midiStateLock);
     auto state = parameters.copyState();
     state.setProperty("editorZoomPercent", getEditorZoomPercent(), nullptr);
+    if (const auto lowerPanel = getEditorLowerPanelState(); lowerPanel >= 0)
+        state.setProperty("editorLowerPanelState", lowerPanel, nullptr);
     state.removeProperty("hideBar", nullptr);
     state.removeProperty("themePercent", nullptr);
     state.removeProperty("modeBottomDarkening", nullptr);
@@ -6948,15 +7263,24 @@ void AfterglowAudioProcessor::setStateInformation(const void* data, int size)
         return;
 
     auto restored = juce::ValueTree::fromXml(*xml);
+    // Read optional UI metadata before completing the parameter schema.
+    double lowerPanel = -1.0;
+    const bool validLowerPanel = restored.hasProperty("editorLowerPanelState")
+        && dca::presetState::number(restored.getProperty("editorLowerPanelState"), lowerPanel)
+        && lowerPanel >= 0.0 && lowerPanel < 4 * afterglow::sequencer::bankCount
+        && std::floor(lowerPanel) == lowerPanel;
+    restored.removeProperty("editorLowerPanelState", nullptr);
     if (completeCompatibleState(restored, true).failed())
         return;
     if (!validateSequencerTargetState(restored)) return;
 
     const juce::ScopedLock lock(midiStateLock);
     restoreMidiMappingsFromState(restored);
+    if (validLowerPanel) setEditorLowerPanelState(static_cast<int>(lowerPanel));
     if (restored.hasProperty("editorZoomPercent"))
         setEditorZoomPercent(static_cast<int>(
             restored.getProperty("editorZoomPercent")));
+    restored.removeProperty("editorLowerPanelState", nullptr);
     restored.removeProperty("editorZoomPercent", nullptr);
     restored.removeProperty("colourLockSuppressed", nullptr);
     restored.removeProperty("hideBar", nullptr);

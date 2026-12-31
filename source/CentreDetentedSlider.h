@@ -2,6 +2,7 @@
 
 #include <JuceHeader.h>
 #include "CentreDetent.h"
+#include "SmoothKnobTravel.h"
 #include <algorithm>
 #include <functional>
 
@@ -26,6 +27,33 @@ public:
             getProperties().set("hasCentreDetent", false);
             repaint();
         }
+    }
+
+    // GUI travel only: the APVTS parameter's original range, normalized
+    // automation, defaults, quantization and preset values are unchanged.
+    void configureSmoothTravel(const juce::RangedAudioParameter& parameter)
+    {
+        const auto range = parameter.getNormalisableRange();
+        if (range.skew == 1.0f || range.symmetricSkew || range.end <= range.start)
+            return;
+        const double midpoint = range.convertFrom0to1(0.5f);
+        const double k = knobTravel::curvature((midpoint - range.start) / (range.end - range.start));
+        auto smooth = juce::NormalisableRange<double>(range.start, range.end,
+            [k](double lo, double hi, double p) { return lo + (hi - lo) * knobTravel::fromPosition(p, k); },
+            [k](double lo, double hi, double v) { return knobTravel::toPosition((v - lo) / (hi - lo), k); },
+            [range](double, double, double v) { return static_cast<double>(range.snapToLegalValue(static_cast<float>(v))); });
+        smooth.interval = range.interval;
+        const auto original = getValue();
+        setNormalisableRange(std::move(smooth));
+        setValue(original, juce::dontSendNotification);
+        smoothTravelEnabled = true;
+    }
+
+    float animationPosition(const juce::RangedAudioParameter* parameter, float position) const
+    {
+        return smoothTravelEnabled && parameter != nullptr
+            ? static_cast<float>(getNormalisableRange().convertTo0to1(parameter->getNormalisableRange().convertFrom0to1(position)))
+            : position;
     }
 
     void setCentreDetent(double value)
@@ -136,6 +164,7 @@ public:
     }
 private:
     double centreDetentValue = 0.0;
+    bool smoothTravelEnabled = false;
     bool fineDrag = false;
     bool wheelGesture = false;
     bool centreDetentEnabled = false;

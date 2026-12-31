@@ -756,7 +756,7 @@ public:
             const bool masterOn = masterPower != nullptr && masterPower->load() >= 0.5f;
             const bool bankOn = masterOn && bankPower != nullptr && bankPower->load() >= 0.5f;
             // Gate processing uses SEQ 1's clock and is bypassed in OFF mode.
-            const bool gateOn = gateModeValue != nullptr && afterglow::sequencer::gateModeEnabled(juce::roundToInt(gateModeValue->load()));
+            const bool gateOn = gateModeValue != nullptr && juce::roundToInt(gateModeValue->load()) != 3;
             const auto displaySteps = processor.getSequencerDisplaySteps(bankIndex);
             const int active = bankOn ? displaySteps.sequence : -1;
             if (! bankOn)
@@ -1397,19 +1397,19 @@ public:
             {
                 choices[static_cast<size_t>(slot)]
                     = processor.parameters.getParameter(
-                        afterglow::sequencer::targetParameterId(slot, bankIndex));
+                        choiceId(slot));
                 enabled[static_cast<size_t>(slot)]
                     = processor.parameters.getParameter(
-                        afterglow::sequencer::targetEnabledParameterId(slot, bankIndex));
+                        enabledId(slot));
                 depths[static_cast<size_t>(slot)]
                     = processor.parameters.getParameter(
-                        afterglow::sequencer::targetDepthParameterId(slot, bankIndex));
+                        depthId(slot));
                 phases[static_cast<size_t>(slot)]
-                    = processor.parameters.getParameter(
+                    = isEnv() ? nullptr : processor.parameters.getParameter(
                         afterglow::sequencer::targetPhaseParameterId(slot, bankIndex));
             }
             setName("Targets");
-            setTooltip("Drop a parameter label or Freeze/Power button here. Left dial: Depth; right dial: Phase.");
+            setTooltip(isEnv()?"Drop an effect parameter here. Bipolar target Depth.":"Drop a parameter label here. Left dial: Depth; right dial: Phase.");
         }
 
         void visitMidiTargetDials(const std::function<void(juce::Component&, const juce::String&, juce::Rectangle<int>, bool)>& visit)
@@ -1418,18 +1418,18 @@ public:
             for (int row = 0; row < visibleRowCount() && row + firstVisibleRow < static_cast<int>(slots.size()); ++row)
             {
                 const int slot = slots[static_cast<std::size_t>(row + firstVisibleRow)];
-                visit(*this, afterglow::sequencer::targetDepthParameterId(slot, bankIndex), dialBounds(row, false), true);
-                visit(*this, afterglow::sequencer::targetPhaseParameterId(slot, bankIndex), dialBounds(row, true), true);
+                visit(*this, depthId(slot), dialBounds(row, false), true);
+                if(isEnv()) visit(*this,enabledId(slot), {8,26+row*rowHeight,6,6},true);
+                if (!isEnv()) visit(*this, afterglow::sequencer::targetPhaseParameterId(slot, bankIndex), dialBounds(row, true), true);
             }
         }
 
         bool isInterestedInDragSource(const SourceDetails& details) override
         {
             const auto description = details.description.toString();
-            return description.startsWith(sequencerTargetDragPrefix)
-                && afterglow::sequencer::targetChoiceForParameter(
-                    description.fromFirstOccurrenceOf(
-                        sequencerTargetDragPrefix, false, false)) > 0;
+            if (!description.startsWith(sequencerTargetDragPrefix)) return false;
+            const int choice=afterglow::sequencer::targetChoiceForParameter(description.fromFirstOccurrenceOf(sequencerTargetDragPrefix,false,false));
+            return isEnv() ? afterglow::sequencer::isEnvelopeDestination(choice) : choice>0;
         }
 
         void itemDragEnter(const SourceDetails&) override
@@ -1447,6 +1447,7 @@ public:
         ~TargetList() override
         {
             closingTargetList = true;
+            if(draggedDialParameter!=nullptr) draggedDialParameter->endChangeGesture();
             if (targetDialog != nullptr)
             {
                 targetDialog->exitModalState(0);
@@ -1463,6 +1464,12 @@ public:
             const int requested = afterglow::sequencer::targetChoiceForParameter(
                 details.description.toString().fromFirstOccurrenceOf(
                     sequencerTargetDragPrefix, false, false));
+            if (isEnv())
+            {
+                if (!processor.isEnvelopeTargetAssigned(requested) && !processor.addEnvelopeTarget(requested))
+                    showTargetNotice("Envelope destination unavailable or all 16 slots are occupied.");
+                repaint(); return;
+            }
             using dca::targetOwnership::DropKind;
             const auto plan = processor.planSequencerTargetDrop(requested, bankIndex);
             switch (plan.kind)
@@ -1492,17 +1499,17 @@ public:
             graphics.setColour(dimInk(afterglowTheme::ink(*this, juce::Colour(0xff10151a))));
             graphics.fillRoundedRectangle(getLocalBounds().toFloat(), 5.0f);
             graphics.setColour(dimInk(dragOver
-                ? processor.sequencerColour(bankIndex).brighter(0.25f)
-                : processor.sequencerColour(bankIndex).withAlpha(0.65f)));
+                ? listColour().brighter(0.25f)
+                : listColour().withAlpha(0.65f)));
             graphics.drawRoundedRectangle(getLocalBounds().toFloat().reduced(0.5f),
                                            5.0f, dragOver ? 2.0f : 1.0f);
             graphics.setColour(bankDimmed ? sequencerDisabledText(*this) : afterglowTheme::ink(*this, knobLabelColour));
             graphics.setFont(juce::FontOptions(10.5f, juce::Font::bold));
-            graphics.drawText("TARGETS", 5, 3, getWidth() - 10, 14,
+            graphics.drawText(isEnv() ? "ENV TARGETS" : "TARGETS", 5, 3, getWidth() - 10, 14,
                               juce::Justification::centred);
             graphics.setColour(dimInk(afterglowTheme::ink(*this, knobIndicatorColour)));
             graphics.setFont(juce::FontOptions(12.5f, juce::Font::bold));
-            graphics.drawText("!!!", randomButtonBounds(),
+            if (!isEnv()) graphics.drawText("!!!", randomButtonBounds(),
                               juce::Justification::centred, false);
             const auto slots = assignedSlots();
             const auto depthColour = getThemeAccent();
@@ -1530,18 +1537,19 @@ public:
                 const int y = 20 + visibleRow * rowHeight;
                 const bool isEnabled = enabledForSlot(slot);
                 graphics.setColour(dimInk(isEnabled
-                                             ? processor.sequencerColour(bankIndex).withAlpha(0.18f)
+                                             ? listColour().withAlpha(0.18f)
                                              : afterglowTheme::ink(*this, juce::Colour(0xff171c21))));
                 graphics.fillRoundedRectangle(4.0f, static_cast<float>(y),
                     static_cast<float>(getWidth() - 8),
                     static_cast<float>(rowHeight - 2), 2.5f);
-                graphics.setColour(dimInk(isEnabled ? processor.sequencerColour(bankIndex)
+                graphics.setColour(dimInk(isEnabled ? listColour()
                                              : afterglowTheme::ink(*this, knobTrackColour)));
                 graphics.fillEllipse(8.0f, static_cast<float>(y + 6), 6.0f, 6.0f);
 
                 const float rowAlpha = isEnabled ? 1.0f : 0.42f;
                 for (const bool phaseDial : { false, true })
                 {
+                    if (isEnv() && phaseDial) continue;
                     const auto knob = dialBounds(visibleRow, phaseDial).toFloat();
                     graphics.setColour(dimInk(afterglowTheme::ink(*this, juce::Colour(0xff090c0f)).withMultipliedAlpha(
                         rowAlpha)));
@@ -1550,7 +1558,7 @@ public:
                         0.42f * rowAlpha)));
                     graphics.drawEllipse(knob.reduced(0.5f), 1.0f);
                     const float amount = dialValue(slot, phaseDial);
-                    if (amount > 0.0001f)
+                    if (isEnv() ? std::abs(amount-0.5f)>0.0001f : amount > 0.0001f)
                     {
                         constexpr float startAngle =
                             juce::MathConstants<float>::pi * 1.20f;
@@ -1562,7 +1570,8 @@ public:
                             arcBounds.getCentreX(), arcBounds.getCentreY(),
                             arcBounds.getWidth() * 0.5f,
                             arcBounds.getHeight() * 0.5f, 0.0f,
-                            startAngle, startAngle + arcLength * amount, true);
+                            isEnv()?startAngle+arcLength*juce::jmin(0.5f,amount):startAngle,
+                            startAngle + arcLength * (isEnv()?juce::jmax(0.5f,amount):amount), true);
                         graphics.setColour(dimInk(depthColour.withAlpha(
                             0.90f * rowAlpha)));
                         graphics.strokePath(
@@ -1577,8 +1586,8 @@ public:
                                  : afterglowTheme::ink(*this, knobLabelColour).darker(0.35f)));
                 graphics.setFont(juce::FontOptions(10.5f,
                     isEnabled ? juce::Font::bold : juce::Font::plain));
-                graphics.drawFittedText(afterglow::sequencer::targetName(
-                        choiceForSlot(slot)), 58, y + 1, getWidth() - 81,
+                graphics.drawFittedText(afterglow::sequencer::targetName(choiceForSlot(slot)),
+                    isEnv()?38:58, y + 1, getWidth() - (isEnv()?61:81),
                     rowHeight - 4, juce::Justification::centredLeft, 1);
                 graphics.setColour(dimInk(afterglowTheme::ink(*this, knobLabelColour)));
                 const float closeX = static_cast<float>(getWidth() - 12);
@@ -1591,7 +1600,7 @@ public:
             }
             if (canScrollUp())
             {
-                graphics.setColour(dimInk(processor.sequencerColour(bankIndex)));
+                graphics.setColour(dimInk(listColour()));
                 const auto bounds = scrollUpBounds().toFloat();
                 const auto centre = bounds.getCentre();
                 graphics.drawLine(centre.x - 4.0f, centre.y + 2.0f,
@@ -1601,7 +1610,7 @@ public:
             }
             if (canScrollDown())
             {
-                graphics.setColour(dimInk(processor.sequencerColour(bankIndex)));
+                graphics.setColour(dimInk(listColour()));
                 const auto bounds = scrollDownBounds().toFloat();
                 const auto centre = bounds.getCentre();
                 graphics.drawLine(centre.x - 4.0f, centre.y - 2.0f,
@@ -1619,7 +1628,7 @@ public:
                 return;
             }
             if (!event.mods.isLeftButtonDown()) return;
-            if (randomButtonBounds().contains(event.getPosition()))
+            if (!isEnv() && randomButtonBounds().contains(event.getPosition()))
             {
                 randomiseTargets();
                 return;
@@ -1660,10 +1669,10 @@ public:
                 }
             }
             else if (dialBounds(visibleRow, false).contains(event.getPosition())
-                     || dialBounds(visibleRow, true).contains(event.getPosition()))
+                     || (!isEnv() && dialBounds(visibleRow, true).contains(event.getPosition())))
                 return; // Empty corners are neither the knob nor the target row.
             else if (event.x >= getWidth() - 24)
-                processor.removeSequencerTarget(bankIndex, slot);
+                { if (isEnv()) processor.removeEnvelopeTarget(slot); else processor.removeSequencerTarget(bankIndex, slot); }
             else
                 setParameterActualValue(enabled[static_cast<size_t>(slot)],
                                         enabledForSlot(slot) ? 0.0f : 1.0f);
@@ -1675,10 +1684,14 @@ public:
             if (draggedDialParameter == nullptr)
                 return;
 
-            const float value = juce::jlimit(
+            float value = juce::jlimit(
                 0.0f, 1.0f,
                 dragStartDialValue
                     + static_cast<float>(dragStartY - event.y) / dialDragSensitivity);
+            if (isEnv())
+                value=static_cast<float>(dca::centreDetent::snap(value,0.5,
+                    draggedDialParameter->getValue(),value,0.5,
+                    dialDragSensitivity>120?dca::centreDetent::Interaction::fineDrag:dca::centreDetent::Interaction::drag));
             draggedDialParameter->setValueNotifyingHost(
                 draggedDialParameter->convertTo0to1(value));
             setDialTooltip(draggedDialParameter->convertFrom0to1(draggedDialParameter->getValue()), draggingPhase);
@@ -1728,7 +1741,7 @@ public:
             const auto saved = init ? std::optional<float>{}
                 : processor.getSavedParameterValue(phaseDial
                     ? afterglow::sequencer::targetPhaseParameterId(slot, bankIndex)
-                    : afterglow::sequencer::targetDepthParameterId(slot, bankIndex));
+                    : depthId(slot));
             const float value = saved.value_or(parameter->convertFrom0to1(parameter->getDefaultValue()));
             setParameterActualValue(parameter, value);
             setDialTooltip(parameter->convertFrom0to1(
@@ -1738,7 +1751,7 @@ public:
 
         void mouseMove(const juce::MouseEvent& event) override
         {
-            if (randomButtonBounds().contains(event.getPosition()))
+            if (!isEnv() && randomButtonBounds().contains(event.getPosition()))
             {
                 setMouseCursor(juce::MouseCursor::PointingHandCursor);
                 const auto tooltip =
@@ -1782,7 +1795,7 @@ public:
             {
                 setMouseCursor(juce::MouseCursor::NormalCursor);
                 setName("Targets");
-                setTooltip("Drop a parameter label or Freeze/Power button here. Left dial: Depth; right dial: Phase.");
+                setTooltip(isEnv()?"Drop an effect parameter here. Bipolar target Depth.":"Drop a parameter label here. Left dial: Depth; right dial: Phase.");
                 if (showHelp != nullptr)
                     showHelp(parameterHelp("Targets", getTooltip()));
             }
@@ -1803,10 +1816,12 @@ public:
                 auto* parameter = dialParameter(slots[static_cast<size_t>(row)], phaseDial);
                 if (parameter != nullptr)
                 {
-                    const float value = juce::jlimit(
+                    float value = juce::jlimit(
                         0.0f, 1.0f,
                         parameter->convertFrom0to1(parameter->getValue())
                             + wheel.deltaY * (event.mods.isShiftDown() ? 0.024f : 0.12f));
+                    if (isEnv()) value=static_cast<float>(dca::centreDetent::snap(value,0.5,
+                        parameter->getValue(),value,0.5,dca::centreDetent::Interaction::wheel));
                     parameter->beginChangeGesture();
                     parameter->setValueNotifyingHost(
                         parameter->convertTo0to1(value));
@@ -1827,9 +1842,15 @@ public:
         }
 
     private:
+        bool isEnv() const noexcept { return bankIndex == afterglow::sequencer::envBank; }
+        juce::Colour listColour() const noexcept { return isEnv()?processor.envelopeColour():processor.sequencerColour(bankIndex); }
+        juce::String choiceId(int slot) const { return isEnv()?afterglow::sequencer::envTargetId(slot):afterglow::sequencer::targetParameterId(slot,bankIndex); }
+        juce::String depthId(int slot) const { return isEnv()?afterglow::sequencer::envTargetDepthId(slot):afterglow::sequencer::targetDepthParameterId(slot,bankIndex); }
+        juce::String enabledId(int slot) const { return isEnv()?afterglow::sequencer::envTargetEnabledId(slot):afterglow::sequencer::targetEnabledParameterId(slot,bankIndex); }
+
         void showTargetNotice(const juce::String& message)
         {
-            openTargetDialog("Sequencer Targets", message, -1, {});
+            openTargetDialog(isEnv()?"Envelope Targets":"Sequencer Targets", message, -1, {});
         }
 
         void confirmTargetMove(int choice, dca::targetOwnership::Location source)
@@ -1932,6 +1953,7 @@ public:
         {
             for (const bool phaseDial : { false, true })
             {
+                if (isEnv() && phaseDial) continue;
                 const auto delta = pos.toFloat() - dialBounds(visibleRow, phaseDial).toFloat().getCentre();
                 if (delta.x * delta.x + delta.y * delta.y <= 64.0f)
                     return phaseDial ? 1 : 0;
@@ -1945,7 +1967,7 @@ public:
             const auto tooltip = phaseDial
                 ? "Shift this target's position in the sequence ("
                     + juce::String(juce::roundToInt(value * 360.0f)) + juce::String::fromUTF8("\xc2\xb0") + ")"
-                : "Modulation amount (" + juce::String(juce::roundToInt(value * 100.0f)) + "%)";
+                : "Modulation amount (" + juce::String(juce::roundToInt(isEnv()?value*200.0f-100.0f:value*100.0f)) + "%)";
             setName(name);
             setTooltip(tooltip);
             if (showHelp != nullptr)
@@ -2010,6 +2032,62 @@ public:
         static constexpr int rowHeight = 20;
     };
 
+    class EnvelopeGraph final : public juce::Component, public juce::SettableTooltipClient
+    {
+    public:
+        explicit EnvelopeGraph(AfterglowAudioProcessor& p):processor(p)
+        {
+            setName("Envelope display");
+            setTooltip("Detector input and smoothed envelope over the last 1.28 seconds (read only)");
+            setMouseCursor(juce::MouseCursor::NormalCursor);
+        }
+        void refresh()
+        {
+            const auto next = processor.envelopeDisplay();
+            const bool active = processor.isEnvelopeEffective();
+            const bool missing = processor.isEnvelopeExternalSelected() && !processor.isEnvelopeExternalAvailable();
+            if (next == history && active == displayedActive && missing == displayedMissing) return;
+            history = next;
+            displayedActive = active;
+            displayedMissing = missing;
+            repaint();
+        }
+        void paint(juce::Graphics& g) override
+        {
+            auto area=getLocalBounds().toFloat().reduced(1.0f);
+            const auto& palette=processor.componentPalette();
+            g.setColour(afterglowTheme::colour(palette,afterglowTheme::gridBackground));
+            g.fillRoundedRectangle(area,4.0f);
+            g.setColour(afterglowTheme::colour(palette,afterglowTheme::gridLine).withAlpha(0.55f));
+            for(int i=1;i<4;++i) g.drawHorizontalLine(juce::roundToInt(area.getY()+area.getHeight()*i/4.0f),area.getX(),area.getRight());
+            for(bool smooth:{false,true})
+            {
+                juce::Path path;
+                for(size_t i=0;i<history.size();++i)
+                {
+                    const auto word=history[i];
+                    const float v=static_cast<float>(smooth?(word&65535u):(word>>16))/65535.0f;
+                    const float x=area.getX()+area.getWidth()*static_cast<float>(i)/static_cast<float>(history.size()-1);
+                    const float y=area.getBottom()-1.0f-v*(area.getHeight()-2.0f);
+                    if(i==0) path.startNewSubPath(x,y); else path.lineTo(x,y);
+                }
+                g.setColour(afterglowTheme::colour(palette,smooth?afterglowTheme::envelopeTrace:afterglowTheme::envelopeInput));
+                g.strokePath(path,juce::PathStrokeType(smooth?1.5f:1.0f));
+            }
+            if (!displayedActive)
+            {
+                g.setFont(juce::FontOptions(10.5f));
+                g.setColour(afterglowTheme::colour(palette,afterglowTheme::text));
+                g.drawText(displayedMissing?"NO SIDECHAIN INPUT":"ENV OFF",
+                    getLocalBounds(),juce::Justification::centred);
+            }
+        }
+    private:
+        AfterglowAudioProcessor& processor;
+        std::array<std::uint32_t, afterglow::envelope::historySize> history {};
+        bool displayedActive = false, displayedMissing = false;
+    };
+
     SequencerPanel(AfterglowAudioProcessor& audioProcessor,
                    LookAndFeel& sharedLookAndFeel,
                    std::function<void(juce::Graphics&, juce::Rectangle<float>)> surroundPainter,
@@ -2019,13 +2097,80 @@ public:
           paintSurround(std::move(surroundPainter)),
           showHelp(std::move(helpCallback)),
           grid(audioProcessor, sharedLookAndFeel, patternMenuLookAndFeel, showHelp, bankIndex),
-          targets(audioProcessor, showHelp, std::move(themeAccentProvider), bankIndex)
+          targets(audioProcessor, showHelp, themeAccentProvider, bankIndex),
+          envTargets(audioProcessor, showHelp, std::move(themeAccentProvider), afterglow::sequencer::envBank),
+          envGraph(audioProcessor)
     {
         setLookAndFeel(&sharedLookAndFeel);
         patternMenuLookAndFeel.setThemePalette(sharedLookAndFeel.getThemePalette());
         addMouseListener(this, true);
         addAndMakeVisible(grid);
         addAndMakeVisible(targets);
+        addChildComponent(envTargets);
+        addChildComponent(envGraph);
+        // ENV view selection is independent of the shared ENV power parameter.
+        dca::compactRadio::configure(envViewButton);
+        envViewButton.getProperties().set("sequencerBankSelector", true);
+        envViewButton.setButtonText("ENV");
+        envViewButton.setName("Envelope");
+        envViewButton.setTooltip("Show the envelope follower; sequencers and Gate continue running");
+        envViewButton.setClickingTogglesState(false);
+        envViewButton.onClick=[this] { if(onEnvViewChanged) onEnvViewChanged(!envView); };
+        addAndMakeVisible(envViewButton);
+        envPowerButton.setName("Envelope Power");
+        envPowerButton.setTooltip("Enable the signal-driven envelope follower");
+        envPowerButton.setClickingTogglesState(true);
+        envPowerButton.getProperties().set("statusLedOnly",true);
+        envPowerButton.getProperties().set("ledDiameter",8.0f);
+        envPowerButton.getProperties().set("sequencerBankPower",true);
+        envPowerButton.getProperties().set("activeColour",powerLedColour.toString());
+        envPowerButton.getProperties().set("midiLearnId","envEnabled");
+        envPowerButton.getProperties().set("envDragId","envEnabled");
+        addAndMakeVisible(envPowerButton);
+        envPowerAttachment=std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(processor.parameters,"envEnabled",envPowerButton);
+        envSource.setName("Envelope Source");
+        envSource.setTooltip("Detect the main input (INT) or external sidechain (EXT)");
+        envSource.setClickingTogglesState(true);
+        envSource.setButtonText("INT");
+        envSource.getProperties().set("standardTextButton",true);
+        envSource.getProperties().set("yellowActive",true);
+        envSource.getProperties().set("midiLearnId","envExternal");
+        envSource.getProperties().set("envDragId","envExternal");
+        addChildComponent(envSource);
+        envSourceAttachment=std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(processor.parameters,"envExternal",envSource);
+        const std::array<const char*,6> envCaption {"SENS","ATT","REL","HP","LP","DEPTH"};
+        const std::array<const char*,6> envNames {"Envelope Sensitivity","Envelope Attack","Envelope Release","Envelope Detection High-Pass","Envelope Detection Low-Pass","Envelope Depth"};
+        const std::array<const char*,6> envHelp {"Adjust the detector input level",
+            "Time for the envelope to rise","Time for the envelope to fall",
+            "Remove low frequency detector content; 20 Hz bypasses",
+            "Remove high frequency detector content; 20 kHz bypasses",
+            "Bipolar overall modulation strength"};
+        for(size_t i=0;i<envKnobs.size();++i)
+        {
+            const juce::String id=envIds[i];
+            auto& k=envKnobs[i]; auto& label=envLabels[i];
+            auto* param=processor.parameters.getParameter(id);
+            const auto range=param->getNormalisableRange();
+            configureKnob(k,range.start,range.end,range.interval);
+            k.setTextBoxStyle(juce::Slider::TextBoxBelow,false,59,18);
+            k.setName(envNames[i]); k.setTooltip(envHelp[i]);
+            label.setName(envNames[i]); label.setText(envCaption[i],juce::dontSendNotification);
+            label.setJustificationType(juce::Justification::centred);
+            label.setFont(juce::FontOptions(10.5f,juce::Font::bold));
+            label.fixedCaptionWidth=true;
+            label.parameterIdProvider=[id]{return id;};
+            label.setTooltip(envHelp[i]);
+            addChildComponent(k); addChildComponent(label);
+            envAttachments[i]=makeSliderAttachment(id,k);
+            if (i==3 || i==4)
+            {
+                k.textFromValueFunction=[](double v) { return v>=1000 ? juce::String(v/1000.0, v>=10000?1:2)+" kHz" : juce::String(v,0)+" Hz"; };
+                k.valueFromTextFunction=[](const juce::String& text) { return static_cast<double>(text.getFloatValue())*(text.containsIgnoreCase("kHz")?1000.0:1.0); };
+                k.updateText();
+            }
+            configureSavedReset(k,id);
+        }
+        setEnvView(false);
         for (int choice = 0; choice < 3; ++choice)
         {
             auto& button = bankButtons[static_cast<size_t>(choice)];
@@ -2050,11 +2195,11 @@ public:
             power.getProperties().set("midiLearnId", afterglow::sequencer::bankId("sequencerEnabled", choice));
             addAndMakeVisible(power);
         }
-        const std::array<juce::Component*, 37> components
+        const std::array<juce::Component*, 38> components
         {{ &hostSync, &bipolarButton,
            &animateButton, &gateModeButtons[0], &gateModeButtons[1],
            &gateModeButtons[2], &gateModeButtons[3], &gateModeButtons[4],
-           &waveformBox, &userSequenceBox, &directionBox,
+           &waveformBox, &userSequenceBox, &directionBox, &directionModeBox,
            &rateSlider, &startSlider, &endSlider, &attackSlider,
            &releaseSlider, &peakSlider, &moveSlider,
            &startLabel, &endLabel, &attackLabel, &releaseLabel,
@@ -2069,6 +2214,7 @@ public:
         waveformBox.getProperties().set("midiLearnId", afterglow::sequencer::bankId("sequencerWaveformAction", bankIndex));
         userSequenceBox.getProperties().set("midiLearnId", afterglow::sequencer::bankId("sequencerUserWaveformAction", bankIndex));
         directionBox.getProperties().set("midiLearnId", afterglow::sequencer::bankId("sequencerDirection", bankIndex));
+        directionModeBox.getProperties().set("midiLearnId", afterglow::sequencer::bankId("sequencerDirectionMode", bankIndex));
         hostSync.getProperties().set("midiLearnId", afterglow::sequencer::bankId("sequencerHostSync", bankIndex));
         rangeLinkButton.getProperties().set("midiLearnId", afterglow::sequencer::bankId("sequencerRangeLink", bankIndex));
         hostSync.setButtonText("HOST SYNC");
@@ -2080,6 +2226,8 @@ public:
         waveformBox.setName("Waveform");
         userSequenceBox.setName("User Sequence");
         directionBox.setName("Direction");
+        directionModeBox.setName("Direction Mode");
+        directionModeBox.setTooltip("Direction Mode: Normal runs continuously; Played runs from the start while MIDI notes are held; Step advances once per MIDI phrase or chord. Env Played runs while the envelope is active; Env Step advances once per envelope trigger (50% on, 45% rearm).");
         rateSlider.setName("Rate");
         startSlider.setName("Start");
         endSlider.setName("End");
@@ -2110,7 +2258,7 @@ public:
         bipolarButton.setToggleState(true, juce::dontSendNotification);
         for (auto* button : { &hostSync, &animateButton, &bipolarButton })
             button->getProperties().set("smallSequencerLed", true);
-        const std::array<juce::String, afterglow::sequencer::gateModeCount> gateModeNames { "INPUT", "EFFECT", "FEEDBACK", "OFF", "OUTPUT" };
+        const std::array<juce::String, 5> gateModeNames { "INPUT", "EFFECT", "FEEDBACK", "OFF", "OUTPUT" };
         for (std::size_t i = 0; i < gateModeButtons.size(); ++i)
         {
             auto& button = gateModeButtons[i];
@@ -2168,7 +2316,7 @@ public:
         startSlider.setTooltip("Set the first step in the playback range");
         rangeLinkButton.setTooltip("Link Start and End so the range moves without changing length");
         endSlider.setTooltip("Set the last step in the playback range");
-        directionBox.setTooltip("Choose the sequencer playback direction; Once plays the range once per MIDI note-on.");
+        directionBox.setTooltip("Direction: Choose how the sequence traverses its selected range (Forward, Reverse, Bounce, Random or Once). Once plays one pass; Step + Once holds the last step.");
         attackSlider.setTooltip("Smooth the rising edge between sequence steps");
         releaseSlider.setTooltip("Smooth the falling edge between sequence steps");
         peakSlider.setTooltip("Move all steps toward neutral or full scale; 0% restores the original curve");
@@ -2181,18 +2329,18 @@ public:
             "Set how much of a step remains open in Short Gate mode");
         longGateSlider.setTooltip(
             "Set how much of a step remains open in Long Gate mode");
-        gateAttackSlider.setTooltip("Smooth the opening edge of each Gate pulse (ms time constant)");
-        gateReleaseSlider.setTooltip("Smooth the closing edge of each Gate pulse (ms time constant)");
+        gateAttackSlider.setTooltip("Smooth the opening edge of each Gate pulse; 0 ms opens instantly");
+        gateReleaseSlider.setTooltip("Smooth the closing edge of each Gate pulse; 0 ms closes instantly");
         gateModeButtons[0].setTooltip("Gate the input signal before the effect");
         gateModeButtons[1].setTooltip("Gate the effect signal only");
-        gateModeButtons[2].setTooltip("Gate the feedback return inside the delay loop");
-        gateModeButtons[3].setTooltip("Bypass Gate processing");
+        gateModeButtons[2].setTooltip("Gate the delay feedback signal");
         gateModeButtons[4].setTooltip("Gate the complete output signal");
+        gateModeButtons[3].setTooltip("Bypass Gate processing");
 
         // These headings are painted, so give them invisible help hit areas
         // with the same descriptions as their corresponding controls.
-        const std::array<juce::Component*, 2> headingControls
-        {{ &rateSlider, &directionBox }};
+        const std::array<juce::Component*, 1> headingControls
+        {{ &rateSlider }};
         for (size_t i = 0; i < headingControls.size(); ++i)
         {
             auto& heading = headingHelpAreas[i];
@@ -2256,8 +2404,6 @@ public:
         waveformBox.addItem("Square Double", 12);
         waveformBox.addItem("Pulse 75", 13);
         waveformBox.addItem("Pulse 75 Double", 14);
-        // Fresh banks have Sine selected. If a stored custom/user pattern
-        // has no generated waveform selection, identify it accurately.
         waveformBox.setTextWhenNothingSelected("Custom");
         waveformBox.onChange = [this]
         {
@@ -2271,10 +2417,14 @@ public:
         directionBox.addItem("Bounce", 2);
         directionBox.addItem("Forward", 1);
         directionBox.addItem("Once", 6);
-        directionBox.addItem("Played", 4);
+        directionModeBox.addItem("Env Played", 2);
+        directionModeBox.addItem("Env Step", 3);
+        directionModeBox.addItem("Normal", 1);
+        directionModeBox.addItem("Played", 4);
+        directionModeBox.addItem("Step", 5);
         directionBox.addItem("Random", 5);
         directionBox.addItem("Reverse", 3);
-        const std::array<juce::ComboBox*, 3> sequenceBoxes { &waveformBox, &userSequenceBox, &directionBox };
+        const std::array<juce::ComboBox*, 4> sequenceBoxes { &waveformBox, &userSequenceBox, &directionBox, &directionModeBox };
         for (auto* box : sequenceBoxes)
         {
             box->setJustificationType(juce::Justification::centred);
@@ -2288,7 +2438,9 @@ public:
             box->getProperties().set("compactClosedCombo", true);
         }
         directionAttachment = std::make_unique<dca::SortedChoiceAttachment>(
-            *processor.parameters.getParameter(afterglow::sequencer::bankId("sequencerDirection", bankIndex)), directionBox);
+            *processor.parameters.getParameter(afterglow::sequencer::bankId("sequencerDirection", bankIndex)), directionBox, 4, 1);
+        directionModeAttachment = std::make_unique<dca::SortedChoiceAttachment>(
+            *processor.parameters.getParameter(afterglow::sequencer::bankId("sequencerDirectionMode", bankIndex)), directionModeBox);
         hostSyncAttachment = std::make_unique<
             juce::AudioProcessorValueTreeState::ButtonAttachment>(
                 processor.parameters, afterglow::sequencer::bankId("sequencerHostSync", bankIndex), hostSync);
@@ -2379,7 +2531,7 @@ public:
         longGateSlider.setDoubleClickReturnValue(true, 0.90);
         for (auto* slider : { &gateAttackSlider, &gateReleaseSlider })
         {
-            configureKnob(*slider, 1.0, 100.0, 0.1);
+            configureKnob(*slider, 0.0, 100.0, 0.1);
             slider->setDoubleClickReturnValue(true, 2.0);
             slider->textFromValueFunction = [](double value)
             {
@@ -2510,13 +2662,26 @@ public:
     }
     std::function<void()> onAnimateChanged;
     std::function<void(int)> onBankSelected;
+    std::function<void(bool)> onEnvViewChanged;
+    void setEnvView(bool enabled)
+    {
+        envView=enabled;
+        envViewButton.setToggleState(enabled,juce::dontSendNotification);
+        grid.setVisible(!enabled);
+        targets.setEnabled(enabled || sequencerControlsEnabled);
+        envTargets.setVisible(enabled); envGraph.setVisible(enabled); envSource.setVisible(enabled);
+        for(auto& k:envKnobs) k.setVisible(enabled);
+        for(auto& label:envLabels) label.setVisible(enabled);
+        if (enabled) envGraph.refresh();
+        repaint();
+    }
     bool isSequenceChooserActive() const noexcept { return sequenceChooserActive; }
 
     void refreshComponentTheme(const afterglowTheme::Palette& palette)
     {
         patternMenuLookAndFeel.setThemePalette(palette);
         updateAccent();
-        grid.repaint(); targets.repaint(); repaint();
+        grid.repaint(); targets.repaint(); envGraph.repaint(); envTargets.repaint(); repaint();
     }
 
     void updateTargetHighlights()
@@ -2538,6 +2703,7 @@ public:
         update(longGateLabel);
         update(gateAttackLabel);
         update(gateReleaseLabel);
+        for(auto& label:envLabels) update(label);
     }
     void timerTick()
     {
@@ -2562,8 +2728,19 @@ public:
             syncPolarityFromParameters();
         if (! updatingGateModeParameter)
             syncGateModeFromParameter();
-        grid.repaint();
+        if (!envView) grid.repaint();
         targets.repaint();
+        if (envView) { envTargets.repaint(); envGraph.refresh(); }
+        const auto source=processor.getSequencerAnimatedNormalised("envExternal");
+        envSource.setButtonText((getAnimate() && source.has_value()?*source>=0.5f:envSource.getToggleState())?"EXT":"INT");
+        if(getAnimate() && source.has_value()) envSource.getProperties().set("animatedToggleState",*source>=0.5f);
+        else envSource.getProperties().remove("animatedToggleState");
+        envSource.repaint();
+        auto& props=envPowerButton.getProperties();
+        const auto power=processor.getSequencerAnimatedNormalised("envEnabled");
+        if(getAnimate() && power.has_value()) props.set("animatedToggleState",*power>=0.5f);
+        else props.remove("animatedToggleState");
+        envPowerButton.repaint();
         updateAnimatedControls();
     }
 
@@ -2582,12 +2759,11 @@ public:
         };
         drawPanel({ 10.0f, 10.0f, static_cast<float>(getWidth() - 20), 68.0f });
         drawPanel({ 10.0f, 84.0f, static_cast<float>(getWidth() - 20), 152.0f });
+        if (envView) drawPanel({ 194.0f, 92.0f, 388.0f, 136.0f });
         graphics.setColour(timingControlsEnabled
             ? afterglowTheme::ink(*this, knobLabelColour) : sequencerDisabledText(*this));
         graphics.setFont(juce::FontOptions(10.5f, juce::Font::bold));
         graphics.drawText("RATE", 301, 11, 52, 13,
-                          juce::Justification::centred);
-        graphics.drawText("DIRECTION", 472, 11, 100, 13,
                           juce::Justification::centred);
         graphics.setColour(sequencerControlsEnabled
             ? afterglowTheme::ink(*this, knobLabelColour) : sequencerDisabledText(*this));
@@ -2607,19 +2783,23 @@ public:
             bankPowerButtons[index].setBounds(16, 17 + choice * 20, 16, 16);
             bankButtons[index].setBounds(34, 15 + choice * 20, 64, 18);
         }
-        hostSync.setBounds(100, 14, 88, 24);
-        animateButton.setBounds(220, 14, 68, 24);
-        waveformBox.setBounds(99, 45, 90, 20);
-        userSequenceBox.setBounds(210, 45, 90, 20);
+        envPowerButton.setBounds(100, 17, 16, 16);
+        envViewButton.setBounds(118, 15, 80, 18);
+        hostSync.setBounds(100, 35, 100, 18);
+        animateButton.setBounds(100, 55, 100, 18);
+        hostSync.getProperties().set("fixedLedCentreX",8.0f);
+        animateButton.getProperties().set("fixedLedCentreX",8.0f);
+        waveformBox.setBounds(205, 19, 90, 20);
+        userSequenceBox.setBounds(205, 49, 90, 20);
         headingHelpAreas[0].setBounds(301, 11, 52, 13);
-        headingHelpAreas[1].setBounds(472, 11, 100, 13);
         rateSlider.setBounds(305, 26, 44, 48);
         startLabel.setBounds(353, 11, 52, 13);
         startSlider.setBounds(357, 26, 44, 48);
         rangeLinkButton.setBounds(402, 33, 18, 18);
         endLabel.setBounds(419, 11, 52, 13);
         endSlider.setBounds(423, 26, 44, 48);
-        directionBox.setBounds(477, 33, 90, 20);
+        directionModeBox.setBounds(477, 19, 90, 20);
+        directionBox.setBounds(477, 49, 90, 20);
         shortGateLabel.setBounds(656, 11, 56, 13);
         shortGateSlider.setBounds(662, 26, 44, 48);
         longGateLabel.setBounds(714, 11, 56, 13);
@@ -2628,8 +2808,8 @@ public:
         gateAttackSlider.setBounds(774, 26, 52, 48);
         gateReleaseLabel.setBounds(829, 11, 58, 13);
         gateReleaseSlider.setBounds(832, 26, 52, 48);
-        // Afterglow adds one route. Keep Template's shared style and the
-        // Gate knob coordinates; fit five 14 px rows in the same header.
+        // Four headerless radio rows before the Gate knobs.
+        // The shared 10 px ring and 9 px label stay intact; only row pitch is compacted.
         constexpr std::array<int, afterglow::sequencer::gateModeCount> gateModeDisplayOrder { 0, 1, 4, 2, 3 };
         for (std::size_t i = 0; i < gateModeDisplayOrder.size(); ++i)
             dca::compactRadio::setCompactRowBounds(gateModeButtons[static_cast<std::size_t>(gateModeDisplayOrder[i])], 586, 9 + static_cast<int>(i) * 14, 68, 14);
@@ -2658,10 +2838,19 @@ public:
         gateNudgeRight.setBounds(104, 204, 20, 20);
         grid.setBounds(194, 92, 554, 136);
         targets.setBounds(754, 92, getWidth() - 772, 136);
+        envTargets.setBounds(590,92,158,136);
+        envSource.setBounds(198,96,42,18);
+        envGraph.setBounds(245,96,333,68);
+        for(int i=0;i<static_cast<int>(envKnobs.size());++i)
+        {
+            int x=198+i*63;
+            envLabels[static_cast<size_t>(i)].setBounds(x,164,63,13);
+            envKnobs[static_cast<size_t>(i)].setBounds(x+2,177,59,48);
+        }
     }
 
     void visitMidiTargetDials(const std::function<void(juce::Component&, const juce::String&, juce::Rectangle<int>, bool)>& visit)
-    { if (targets.isShowing()) targets.visitMidiTargetDials(visit); }
+    { if (targets.isShowing()) targets.visitMidiTargetDials(visit); if(envTargets.isShowing()) envTargets.visitMidiTargetDials(visit); }
 private:
     using SliderAttachment = juce::AudioProcessorValueTreeState::SliderAttachment;
     void setPolarityMode(int polarityMode)
@@ -2822,7 +3011,7 @@ private:
             afterglow::sequencer::bankId("sequencerEnabled", bankIndex));
         const bool shouldEnable = master != nullptr && master->load() >= 0.5f
             && bank != nullptr && bank->load() >= 0.5f;
-        const bool gateOn = afterglow::sequencer::gateModeEnabled(displayedGateMode);
+        const bool gateOn = displayedGateMode >= 0 && displayedGateMode != 3;
         const bool timingOn = shouldEnable || (bankIndex == 0 && gateOn);
         if (controlEnablementInitialized && sequencerControlsEnabled == shouldEnable
             && timingControlsEnabled == timingOn && gateControlsEnabled == gateOn)
@@ -2841,16 +3030,16 @@ private:
             control.setAlpha(! lit && iconOnly ? sequencerDisabledOpacity : 1.0f);
             control.repaint();
         };
-        for (auto* control : std::array<juce::Component*, 8> {{
-            &hostSync, &directionBox, &rateSlider, &startSlider, &endSlider,
+        for (auto* control : std::array<juce::Component*, 9> {{
+            &hostSync, &directionBox, &directionModeBox, &rateSlider, &startSlider, &endSlider,
             &startLabel, &endLabel, &rangeLinkButton }})
             setState(*control, timingOn, timingOn, control == &rangeLinkButton);
-        for (auto* control : std::array<juce::Component*, 15> {{
-            &bipolarButton, &animateButton, &waveformBox, &userSequenceBox,
+        for (auto* control : std::array<juce::Component*, 14> {{
+            &bipolarButton, &waveformBox, &userSequenceBox,
             &attackSlider, &releaseSlider, &peakSlider, &moveSlider,
             &attackLabel, &releaseLabel, &peakLabel, &moveLabel,
             &nudgeLeft, &nudgeRight, &targets }})
-            setState(*control, shouldEnable, shouldEnable,
+            setState(*control, shouldEnable || (control==&targets && envView), shouldEnable,
                      control == &nudgeLeft || control == &nudgeRight);
         for (auto* control : std::array<juce::Component*, 10> {{
             &gateNudgeLeft, &gateNudgeRight, &shortGateLabel, &longGateLabel,
@@ -2880,9 +3069,14 @@ private:
     {
         if (processor.isMidiLearnTarget(id))
             slider.getProperties().set("midiLearnId", id);
-        auto attachment = std::make_unique<SliderAttachment>(processor.parameters,
-                                                              id, slider);
-        configureKnobTravel(slider, processor.parameters, id);
+        auto attachment = std::make_unique<SliderAttachment>(processor.parameters, id, slider);
+        if (id.startsWith("env"))
+        {
+            if (auto* parameter = processor.parameters.getParameter(id))
+                slider.configureSmoothTravel(*parameter);
+            slider.configureBipolarDetent();
+        }
+        else configureKnobTravel(slider, processor.parameters, id);
         return attachment;
     }
 
@@ -2916,7 +3110,7 @@ private:
 
     void updateAnimatedControls()
     {
-        const auto update = [this](juce::Slider& slider,
+        const auto update = [this](SequencerSlider& slider,
                                    const juce::String& parameterId)
         {
             const auto value = animateButton.getToggleState()
@@ -2925,13 +3119,15 @@ private:
             auto& sliderProperties = slider.getProperties();
             if (value.has_value())
             {
+                const float displayPosition = parameterId.startsWith("env")
+                    ? slider.animationPosition(processor.parameters.getParameter(parameterId), *value) : *value;
                 const bool changed = ! sliderProperties.contains("animatedNormalised")
                     || std::abs(static_cast<float>(
-                           sliderProperties["animatedNormalised"]) - *value)
+                           sliderProperties["animatedNormalised"]) - displayPosition)
                            > 0.000001f;
                 if (changed)
                 {
-                    sliderProperties.set("animatedNormalised", *value);
+                    sliderProperties.set("animatedNormalised", displayPosition);
                     slider.repaint();
                 }
             }
@@ -2951,6 +3147,7 @@ private:
         update(longGateSlider, "sequencerGateLongLength");
         update(gateAttackSlider, "sequencerGateAttack");
         update(gateReleaseSlider, "sequencerGateRelease");
+        for(size_t i=0;i<envKnobs.size();++i) update(envKnobs[i],envIds[i]);
     }
 
     void refreshUserSequences()
@@ -3040,7 +3237,16 @@ private:
     std::function<void(const juce::String&)> showHelp;
     LookAndFeel patternMenuLookAndFeel { true };
     StepGrid grid;
-    TargetList targets;
+    TargetList targets, envTargets;
+    EnvelopeGraph envGraph;
+    dca::compactRadio::LedLabelToggle envViewButton, envPowerButton;
+    juce::ToggleButton envSource;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> envPowerAttachment,envSourceAttachment;
+    std::array<SequencerSlider,6> envKnobs;
+    std::array<ParameterDragLabel,6> envLabels;
+    std::array<std::unique_ptr<SliderAttachment>,6> envAttachments;
+    const std::array<const char*,6> envIds {"envSensitivity","envAttack","envRelease","envHP","envLP","envDepth"};
+    bool envView=false;
     dca::compactRadio::LedLabelToggle hostSync;
     dca::compactRadio::LedLabelToggle bipolarButton;
     dca::compactRadio::LedLabelToggle animateButton;
@@ -3052,7 +3258,7 @@ private:
     juce::File displayedUserSequence;
     SteppedComboBox waveformBox;
     SteppedComboBox userSequenceBox;
-    SteppedComboBox directionBox;
+    SteppedComboBox directionBox, directionModeBox;
     juce::ToggleButton nudgeLeft;
     juce::ToggleButton nudgeRight;
     juce::ToggleButton gateNudgeLeft;
@@ -3067,7 +3273,7 @@ private:
     SequencerSlider shortGateSlider;
     SequencerSlider longGateSlider;
     SequencerSlider gateAttackSlider, gateReleaseSlider;
-    std::array<juce::Label, 2> headingHelpAreas;
+    std::array<juce::Label, 1> headingHelpAreas;
     ParameterDragLabel startLabel;
     ParameterDragLabel endLabel;
     ParameterDragLabel attackLabel;
@@ -3082,7 +3288,7 @@ private:
     std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment>, 3> bankPowerAttachments;
     std::unique_ptr<juce::ParameterAttachment> bipolarModeAttachment,
         negativeModeAttachment, gateModeAttachment;
-    std::unique_ptr<dca::SortedChoiceAttachment> directionAttachment;
+    std::unique_ptr<dca::SortedChoiceAttachment> directionAttachment, directionModeAttachment;
     std::unique_ptr<SliderAttachment> rateAttachment, startAttachment,
         endAttachment, attackAttachment, releaseAttachment, peakAttachment,
         moveAttachment, shortGateAttachment, longGateAttachment, gateAttackAttachment, gateReleaseAttachment;
@@ -3433,8 +3639,10 @@ void AfterglowAudioProcessorEditor::ParameterDragLabel::paint(
     // Keep the caption itself centred over its knob.  The drag marker belongs
     // to this same label component, but sits one measured space outside the
     // centred caption so it cannot pull the visible control name sideways.
-    graphics.drawFittedText(caption, getLocalBounds(),
-                            getJustificationType(), 1, 0.72f);
+    if (fixedCaptionWidth)
+        graphics.drawText(caption, getLocalBounds(), getJustificationType(), false);
+    else
+        graphics.drawFittedText(caption, getLocalBounds(), getJustificationType(), 1, 0.72f);
     const float captionWidth = juce::GlyphArrangement::getStringWidth(
         labelFont, caption);
     const float markerAdvance = juce::GlyphArrangement::getStringWidth(
@@ -3883,7 +4091,7 @@ void AfterglowAudioProcessorEditor::LookAndFeel::drawSequencerToggleButton(
         button.getProperties().getWithDefault("standardTextButton", false));
     const bool midiIcon = static_cast<bool>(button.getProperties().getWithDefault("midiLearnIcon", false));
     const bool yellowActive = static_cast<bool>(button.getProperties().getWithDefault("yellowActive", false));
-    const bool active = button.getToggleState();
+    const bool active = static_cast<bool>(button.getProperties().getWithDefault("animatedToggleState", button.getToggleState()));
     // Use the visual state for icon colours without disabling Gate editing.
     const bool dimmed = sequencerDimmed(button);
     const bool enabled = button.isEnabled() && ! dimmed;
@@ -5615,6 +5823,13 @@ AfterglowAudioProcessorEditor::AfterglowAudioProcessorEditor(AfterglowAudioProce
     information.getProperties().set("informationStrip", true);
     content.addAndMakeVisible(information);
 
+    int lowerPanelState = processor.getEditorLowerPanelState();
+    if (lowerPanelState < 0)
+        lowerPanelState = storedSettings.sequencerOpen ? 1 : 0;
+    sequencerOpen = (lowerPanelState & 1) != 0;
+    envelopeViewSelected = (lowerPanelState & 2) != 0;
+    selectedSequencerBank = lowerPanelState >> 2;
+    processor.setEditorLowerPanelState(lowerPanelState);
     for (int bank = 0; bank < afterglow::sequencer::bankCount; ++bank)
     {
         auto& panel = sequencerPanels[static_cast<size_t>(bank)];
@@ -5631,11 +5846,22 @@ AfterglowAudioProcessorEditor::AfterglowAudioProcessorEditor(AfterglowAudioProce
             [this] { return colourBarColour(); }, bank);
         content.addChildComponent(*panel);
         panel->setAnimate(storedSettings.sequencerAnimate);
+        panel->setEnvView(envelopeViewSelected);
+        panel->onEnvViewChanged=[this](bool enabled)
+        {
+            envelopeViewSelected = enabled;
+            for(auto& other:sequencerPanels) if(other) other->setEnvView(enabled);
+            storeLowerPanelState();
+            updateSequencerTargetHighlights();
+        };
+
         panel->onBankSelected = [this](int choice)
         {
             if (sequencerPanel == sequencerPanels[static_cast<size_t>(choice)].get()) return;
             if (sequencerPanel != nullptr) sequencerPanel->setVisible(false);
+            selectedSequencerBank = choice;
             sequencerPanel = sequencerPanels[static_cast<size_t>(choice)].get();
+            storeLowerPanelState();
             sequencerPanel->setVisible(sequencerOpen);
             sequencerPanel->timerTick();
             updateSequencerTargetHighlights();
@@ -5649,8 +5875,7 @@ AfterglowAudioProcessorEditor::AfterglowAudioProcessorEditor(AfterglowAudioProce
             saveInterfaceSettings();
         };
     }
-    sequencerPanel = sequencerPanels[0].get();
-    sequencerOpen = storedSettings.sequencerOpen;
+    sequencerPanel = sequencerPanels[static_cast<size_t>(selectedSequencerBank)].get();
     sequencerPanel->setVisible(sequencerOpen);
 
     updateSequencerTargetHighlights();
@@ -5890,6 +6115,7 @@ void AfterglowAudioProcessorEditor::mouseDrag(const juce::MouseEvent& event)
     juce::String parameterId;
     if (source == &freezeButton) parameterId = "freeze";
     else if (source == &bypassButton) parameterId = "bypass";
+    else if (source != nullptr) parameterId=source->getProperties().getWithDefault("envDragId",juce::var()).toString();
     if (afterglow::sequencer::targetChoiceForParameter(parameterId) <= 0)
         return;
 
@@ -6252,6 +6478,35 @@ void AfterglowAudioProcessorEditor::updatePresetBrowserVisibility()
     repaint();
 }
 
+void AfterglowAudioProcessorEditor::storeLowerPanelState()
+{
+    const auto state = (selectedSequencerBank << 2) | (envelopeViewSelected ? 2 : 0)
+        | (sequencerOpen ? 1 : 0);
+    if (processor.getEditorLowerPanelState() != state)
+    {
+        processor.setEditorLowerPanelState(state);
+        processor.updateHostDisplay(juce::AudioProcessorListener::ChangeDetails().withNonParameterStateChanged(true));
+    }
+}
+
+void AfterglowAudioProcessorEditor::restoreLowerPanelView()
+{
+    const auto state = processor.getEditorLowerPanelState();
+    if (state < 0) return;
+    const int bank = state >> 2;
+    const bool env = (state & 2) != 0;
+    if (env == envelopeViewSelected && bank == selectedSequencerBank
+        && sequencerOpen == ((state & 1) != 0)) return;
+    if (sequencerPanel != nullptr) sequencerPanel->setVisible(false);
+    envelopeViewSelected = env;
+    selectedSequencerBank = bank;
+    for (auto& panel : sequencerPanels) if (panel) panel->setEnvView(env);
+    sequencerPanel = sequencerPanels[static_cast<size_t>(bank)].get();
+    setSequencerOpen((state & 1) != 0);
+    if (sequencerPanel != nullptr) sequencerPanel->setVisible(sequencerOpen);
+    updateSequencerTargetHighlights();
+}
+
 void AfterglowAudioProcessorEditor::setSequencerOpen(bool shouldOpen)
 {
     if (sequencerOpen == shouldOpen)
@@ -6261,6 +6516,7 @@ void AfterglowAudioProcessorEditor::setSequencerOpen(bool shouldOpen)
         0.75f, 3.0f,
         static_cast<float>(getWidth()) / static_cast<float>(designWidth));
     sequencerOpen = shouldOpen;
+    storeLowerPanelState();
     sequencerButton.setToggleState(shouldOpen, juce::dontSendNotification);
     if (sequencerPanel != nullptr)
         sequencerPanel->setVisible(shouldOpen);
@@ -6379,12 +6635,13 @@ void AfterglowAudioProcessorEditor::updateSequencerTargetHighlights()
     if (sequencerPanel == nullptr)
         return;
 
+    const auto highlights = processor.getTargetHighlights();
     for (const auto& dial : dials)
     {
-        const auto parameterId = dial->label.parameterIdProvider != nullptr
-            ? dial->label.parameterIdProvider() : juce::String();
-        const int bank = processor.assignedSequencerBank(afterglow::sequencer::targetChoiceForParameter(parameterId));
-        dial->label.setTargetAppearance(bank >= 0, processor.sequencerColour(bank >= 0 ? bank : 0));
+        const auto choice = dial->label.parameterIdProvider != nullptr ? afterglow::sequencer::targetChoiceForParameter(dial->label.parameterIdProvider()) : 0;
+        const int bank = highlights.sequencerOwners[static_cast<size_t>(choice)].bank;
+        const bool envAssigned = highlights.envelopeOwners[static_cast<size_t>(afterglow::sequencer::canonicalTargetChoice(choice))];
+        dial->label.setTargetAppearance(bank >= 0 || envAssigned, bank>=0?processor.sequencerColour(bank):processor.envelopeColour());
     }
     sequencerPanel->updateTargetHighlights();
 }
@@ -6469,6 +6726,7 @@ void AfterglowAudioProcessorEditor::randomiseDelayParameters()
         if (id.startsWith("sequencer")
             || id.startsWith("seqStep")
             || id.startsWith("seqTarget")
+            || id.startsWith("env")
             || id == "bypass" || id == "freeze"
             || id == "freezeToggle" || id == "delayStyle" || id == "duckExternal")
             continue;
@@ -8360,6 +8618,7 @@ void AfterglowAudioProcessorEditor::resized()
 
 void AfterglowAudioProcessorEditor::timerCallback()
 {
+    restoreLowerPanelView();
     freezeButton.checkMomentaryRelease();
     processor.serviceComponentTheme();
     if (observedThemeRevision != processor.componentThemeRevision())

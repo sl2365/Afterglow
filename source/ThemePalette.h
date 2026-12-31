@@ -16,7 +16,7 @@ enum Role : std::size_t { background, panel, inset, border, text, value, track, 
     comboBackground, browserBackground, gridBackground, gateBackground, gridLine,
     targetRow, targetKnob, learnOutline, learnArmed, learnBadge, learnBadgeBorder,
     information, effectAccent, mainPanelBackground, sequencerPanelBackground,
-    sequencer1, sequencer2, sequencer3, count };
+    sequencer1, sequencer2, sequencer3, envelopeInput, envelopeTrace, count };
 struct RoleInfo { const char* key; const char* title; std::uint32_t factory; };
 inline const std::array<RoleInfo, count> roles {{
     {"background", "Window background", 0xff1b2026},
@@ -57,7 +57,9 @@ inline const std::array<RoleInfo, count> roles {{
     {"sequencerPanelBackground", "Sequencer panel backgrounds", 0xff171b20},
     {"sequencer1", "Sequencer 1", 0xff65cbb9},
     {"sequencer2", "Sequencer 2", 0xff8d9de0},
-    {"sequencer3", "Sequencer 3", 0xffdb82af}
+    {"sequencer3", "Sequencer 3", 0xffdb82af},
+    {"envelopeInput", "Envelope detector input", 0xff929ba8},
+    {"envelopeTrace", "Envelope follower / targets", 0xffb5d887}
 }};
 inline constexpr int defaultModeDarkening = 25;
 struct Palette

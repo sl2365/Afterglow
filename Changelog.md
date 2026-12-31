@@ -1,5 +1,16 @@
 # Afterglow — Changelog
 
+## 1.98.10 — Template 0.1.91 zero-time Gate — 31 December 2026
+
+- Extend GT ATT and GT REL to 0–100 ms in 0.1 ms steps, retaining 2 ms defaults. Use the exact Template v0.1.91 envelope so zero opens or closes instantly. Nonzero times retain the existing two-stage response. Preserve all five Gate modes including Feedback, existing preset values and parameter IDs; normalized automation/CC positions may map to slightly different times.
+
+## 1.98.9 — Template 0.1.90 direction modes and ENV — 31 December 2026
+
+- Add the Template Direction Mode selector to each sequencer: Env Played, Env Step, Normal (default), Played and Step. Keep the separate traversal choices Bounce, Forward, Once, Random and Reverse. Existing Played projects and presets automatically migrate to Forward + Played.
+- Add the independent Template envelope follower with INT/EXT detection, live graph, Sensitivity, Attack, Release, HP, LP, bipolar Depth and 16 assignable ENV targets. All three sequencers can use ENV triggers or target its controls; it is independent of the existing sidechain ducking detector.
+- Remember the lower panel selection in each host instance and preserve existing target indices, preset defaults, MIDI learning, global themes and all five Gate modes, including Feedback. Add ENV theme colours.
+- Remove generic parameter smoothing from hard sequencer steps when SQ ATT and SQ REL are zero (including Step modes). Digital delay timing can jump without the usual interpolation; inherent tape transport, Freeze and other engine transitions remain. Manual changes retain smoothing.
+
 ## 1.98.8 — Sequenced Power polarity — 30 December 2026
 
 - Correct the Bypass sequencer target so effect Power follows the same mirrored ±50% threshold as other switches. High steps enable processing, low steps bypass processing. Preserve saved states, existing Power animation and manual/host controls.

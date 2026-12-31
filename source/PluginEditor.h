@@ -128,6 +128,7 @@ private:
     {
     public:
         std::function<juce::String()> parameterIdProvider;
+        bool fixedCaptionWidth = false;
         bool dragHandleOnly = false;
         bool dragHandleRight = false;
         void setTargetAppearance(bool assigned, juce::Colour accent);
@@ -453,6 +454,8 @@ private:
     void updateEditorResizeLimits();
     void setSequencerOpen(bool);
     void setMidiLearnMode(bool);
+    void storeLowerPanelState();
+    void restoreLowerPanelView();
     void updateSequencerTargetHighlights();
     void updateAnimatedParameterDisplays();
     void randomiseDelayParameters();
@@ -498,6 +501,8 @@ private:
     bool presetBrowserOpen = false;
     bool favouritesViewSelected = false;
     bool sequencerOpen = false;
+    bool envelopeViewSelected = false;
+    int selectedSequencerBank = 0;
     bool midiLearnMode = false;
     bool zoomMenuOpen = false;
     bool zoomTrackingReady = false;

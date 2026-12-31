@@ -75,7 +75,7 @@ struct TargetInfo
     TargetResponse response = TargetResponse::automatic;
 };
 
-inline constexpr std::array<TargetInfo, 75> targets
+inline constexpr std::array<TargetInfo, 83> targets
 {{
     { "timeL", "Left Time" },
     { "timeR", "Right Time" },
@@ -151,7 +151,15 @@ inline constexpr std::array<TargetInfo, 75> targets
     { "cycleOverlap", "Cycle Overlap" },
     { "cyclePan", "Cycle Pan" },
     { "freeze", "Freeze" },
-    { "bypass", "Bypass" }
+    { "bypass", "Bypass" },
+    { "envSensitivity", "ENV Sens" },
+    { "envAttack", "ENV Attack" },
+    { "envRelease", "ENV Release" },
+    { "envHP", "ENV HP" },
+    { "envLP", "ENV LP" },
+    { "envDepth", "ENV Depth" },
+    { "envEnabled", "ENV Power" },
+    { "envExternal", "ENV Source" }
 }};
 
 inline constexpr int sequencerAttackTargetChoice = 40;
@@ -179,6 +187,26 @@ inline constexpr int cycleOverlapTargetChoice = 72;
 inline constexpr int cyclePanTargetChoice = 73;
 inline constexpr int freezeSwitchTargetChoice = 74;
 inline constexpr int bypassTargetChoice = 75;
+
+inline constexpr int envSensitivityTargetChoice = 76;
+inline constexpr int envAttackTargetChoice = 77;
+inline constexpr int envReleaseTargetChoice = 78;
+inline constexpr int envHPTargetChoice = 79;
+inline constexpr int envLPTargetChoice = 80;
+inline constexpr int envDepthTargetChoice = 81;
+inline constexpr int envEnabledTargetChoice = 82;
+inline constexpr int envExternalTargetChoice = 83;
+inline constexpr int envBank = 3; // View identity, never a clock.
+inline constexpr bool isEnvelopeDestination(int choice) noexcept
+{
+    // Only implemented effect parameters. No ENV, sequencer or Gate feedback.
+    return (choice >= 1 && choice <= 39) || (choice >= 46 && choice <= 53)
+        || (choice >= 70 && choice <= 75);
+}
+inline constexpr int canonicalTargetChoice(int choice) noexcept { return choice; }
+inline juce::String envTargetId(int slot) { return "envTarget" + juce::String(slot + 1); }
+inline juce::String envTargetDepthId(int slot) { return envTargetId(slot) + "_depth"; }
+inline juce::String envTargetEnabledId(int slot) { return envTargetId(slot) + "_enabled"; }
 
 inline constexpr int bankControlChoice(int baseChoice, int bank) noexcept
 {
@@ -222,8 +250,10 @@ inline GateStepMode gateStepModeFromChoice(float choice) noexcept
 // and tail. Keep both states across interrupted pulses and routing changes.
 inline double gateSmoothingCoefficient(float milliseconds, double sampleRate) noexcept
 {
-    const double seconds = 0.001 * std::clamp(static_cast<double>(milliseconds), 1.0, 100.0);
-    return -std::expm1(-1.0 / (seconds * std::max(1.0, sampleRate)));
+    // Zero is a true hard edge, not a short ramp. Avoid division by zero.
+    if (milliseconds <= 0.0f) return 1.0;
+    const double seconds = 0.001 * std::clamp(static_cast<double>(milliseconds), 0.0, 100.0);
+    return -std::expm1(-1.0 / (seconds * (std::max)(1.0, sampleRate)));
 }
 
 class GateEnvelope
@@ -237,6 +267,14 @@ public:
         const double end = static_cast<double>(target);
         if (stage == end && gain == end)
             return target;
+        // Bypass both stages on an instantaneous opening/closing edge,
+        // even when the previous pulse was interrupted mid-envelope.
+        if ((attack >= 1.0 && (end > stage || end > gain))
+            || (release >= 1.0 && (end < stage || end < gain)))
+        {
+            stage = gain = end;
+            return target;
+        }
         stage += (end - stage) * (end > stage ? attack : release);
         // Choose the second stage's time by its own direction: when the
         // target reverses, it can finish its current motion before turning.
@@ -274,7 +312,7 @@ inline constexpr int gateEnvelopeRoute(int mode) noexcept
 }
 
 // Independent envelopes at the four insertion points. A mode change
-// releases the outgoing route to unity instead of abruptly disconnecting it.
+// returns the outgoing route to unity using GT ATT (instantaneous at 0 ms).
 class GateRouteEnvelopes
 {
 public:
@@ -327,6 +365,11 @@ using TargetLayout = dca::targetOwnership::Layout<bankCount, targetSlotCount, ta
 inline bool isTargetAssignmentId(const juce::String& id)
 {
     const auto base = baseId(id);
+    if (base.startsWith("envTarget"))
+    {
+        const auto envNumber = base.substring(9);
+        return envNumber.isNotEmpty() && envNumber.containsOnly("0123456789");
+    }
     if (!base.startsWith("seqTarget")) return false;
     const auto number = base.substring(9);
     return number.isNotEmpty() && number.containsOnly("0123456789");

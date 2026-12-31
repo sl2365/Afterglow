@@ -19,7 +19,7 @@
 
 # Introduction
 
-**Afterglow** is a Windows x64 stereo VST3 delay by sl23 for the Dead Channel Audio plugin suite. It combines 22 delay modes, independent stereo timing, four-tap delay, 17 input distortion types, diffusion, modulation, internal/external sidechain ducking, wet Freeze and three independent 32-step modulation sequencers with a shared Gate.
+**Afterglow** is a Windows x64 stereo VST3 delay by sl23 for the Dead Channel Audio plugin suite. It combines 22 delay modes, independent stereo timing, four-tap delay, 17 input distortion types, diffusion, modulation, internal/external sidechain ducking, wet Freeze and three independent 32-step modulation sequencers, an independent envelope follower and a shared Gate.
 
 Credits: Many thanks to Artvera for the logo and background graphics.
 
@@ -308,7 +308,7 @@ Pairs a clear forward audible repeat with a separate reverse-grain regeneration 
 #### Editing and contextual information
 
 - Hover over controls to read contextual help.
-- The main `!!!` button randomises only the delay controls, including Mode, Dist Type and Echo Offset. It never changes sequence steps, Gate states, target assignments, sequencer controls, power or Freeze; the sequencer's own menus provide independent step and Gate randomisation.
+- The main `!!!` button randomises only the delay controls, including Mode, Dist Type and Echo Offset. It never changes sequence steps, Gate states, target assignments, sequencer controls, ENV, power or Freeze; the sequencer's own menus provide independent step and Gate randomisation.
 - Click the MIDI socket beside Random to enter MIDI Learn. Eligible controls have blue outlines; the selected destination turns yellow. Left-click a control and move a host-routed MIDI CC controller to assign it; right-click to clear it. Each CC and destination has one mapping.
 - WAVEFORM selects among 14 shapes; USER selects saved sequences (an empty folder does nothing). Visible target Depth and Phase knobs are assignable by bank and slot. Scroll to other rows before entering Learn.
 - STEPS and GATE arrow pairs are independent MIDI destinations. Use absolute CC values: each unit of change rotates the corresponding pattern one cell, with wraparound. Learning or the first CC after restoration establishes the baseline without moving the pattern.
@@ -367,7 +367,7 @@ Pairs a clear forward audible repeat with a separate reverse-grain regeneration 
 
 - SEQ opens or closes the panel without stopping playback. Its green master LED controls all modulation banks; SEQ 1–3 select a bank and their LEDs enable each independently.
 - INIT enables the master and bank 1, disables banks 2 and 3, and uses Sine in all banks. Older Sine patterns without waveform metadata recover their caption; custom patterns display Custom without changing their steps.
-- Each bank has 32 steps, independent Rate, Host Sync, Start/End (with range link), direction, attack/release, Depth, Offset, polarity, waveform and 16 target slots. Directions are Bounce, Forward, Once, Played, Random and Reverse. Host Sync follows the DAW timeline; Played restarts on a new MIDI phrase, and Once plays the selected range once on a note-on.
+- Each bank has 32 steps, independent Rate, Host Sync, Start/End (with range link), direction, attack/release, Depth, Offset, polarity, waveform and 16 target slots. Directions are Bounce, Forward, Once, Random and Reverse. The separate Direction Mode dropdown controls what drives the selected direction: Normal (default) runs continuously or follows Host Sync, Played starts at the beginning on a MIDI phrase and runs while notes are held, Step advances one step per phrase/chord and holds, Env Played runs while the ENV follower is active, and Env Step advances once per envelope trigger. The envelope triggers at 50% and rearms at 45%. Legacy Played presets load as Forward + Played.
 - Inactive modulation controls are dimmed. The shared Gate is independent of every SEQ power LED and uses SEQ 1 timing. SEQ 1 timing remains available whenever modulation bank 1 or Gate needs it; other banks retain independent timing.
 
 #### Drawing and pattern tools
@@ -376,7 +376,13 @@ Pairs a clear forward audible repeat with a separate reverse-grain regeneration 
 - WAVEFORM selects one of 14 generated shapes; USER selects saved .agseq patterns from Root/Afterglow_Data/Sequences. Both use stepped wheel selection. The selected waveform is shown. Sine is the default in every bank, including restored presets without waveform metadata; each selection is saved with the preset and host state.
 
   A sequence file can include the shared Gate pattern and its timing controls.
-- SQ ATT and SQ REL shape modulation transitions. DEPTH is non-destructive: -100% contracts steps to neutral, 0% restores the original curve, and 100% expands them to full magnitude. OFFSET shifts the result. UNIPOLAR + moves towards the parameter maximum, BIPOLAR moves in both directions around the saved reference, and UNIPOLAR - moves towards the minimum.
+- SQ ATT and SQ REL shape modulation transitions. At zero on both, the sequencer applies hard steps without generic automation smoothing; deliberate clicks are possible. Digital delay time can jump immediately. Intrinsic tape transport, Freeze transitions and other engine-specific behaviour are retained. Modulation values update per host audio callback. DEPTH is non-destructive: -100% contracts steps to neutral, 0% restores the original curve, and 100% expands them to full magnitude. OFFSET shifts the result. UNIPOLAR + moves towards the parameter maximum, BIPOLAR moves in both directions around the saved reference, and UNIPOLAR - moves towards the minimum.
+
+#### Envelope follower (ENV)
+
+- Select ENV in the lower panel to edit the independent envelope follower; all three sequencers and the Gate continue running. The ENV power LED enables detection and modulation separately from SEQ. The INT/EXT button selects the main input or the external sidechain, independently of ducking. The graph shows detector input and smoothed envelope; SENS, ATT, REL, HP, LP and bipolar DEPTH set its response.
+- Drag an eligible effect label, Freeze or Power into the ENV target list (16 slots, individual enabled state and bipolar Depth). The ENV target list is independent of sequencer ownership. ENV cannot target its own controls, the sequencer or Gate; the sequencers can target ENV controls, source and power. Both envelope direction modes require enabled ENV and a valid selected input.
+- The selected bank and ENV view are remembered in host instance state, independently of sound presets. Detector input and follower trace colours are available in the global Theme Editor.
 
 #### Shared Gate
 
@@ -384,7 +390,7 @@ Pairs a clear forward audible repeat with a separate reverse-grain regeneration 
 - INPUT gates the delay input, EFFECT gates the processed wet signal (including Wet Freeze), OUTPUT gates the complete mixed output, FEEDBACK gates the return signal inside the delay loop, and OFF bypasses Gate. Every route uses an independent two-stage Gate envelope. The Gate row and time controls dim when Gate Mode is OFF, separate from modulation bank power.
 
   The SHORT, LONG, GT ATT and GT REL knobs and both Gate adjustment arrows use the same disabled colours and existing dim opacity as inactive sequencer controls, while remaining editable. Their normal themed colours return in any active Gate mode, regardless of sequencer power.
-- GT ATT and GT REL control the two-stage Gate envelope independently (1–100 ms per stage, 0.1 ms resolution, default 2 ms). The outgoing route fades to unity when switching mode or turning Gate OFF, avoiding instantaneous gain discontinuities. Long settings can overlap steps.
+- GT ATT and GT REL control the two-stage Gate envelope independently (0–100 ms per stage, 0.1 ms resolution, default 2 ms). At 0 ms the relevant opening or closing edge bypasses both stages immediately, including an interrupted pulse. Nonzero times retain the existing S-shaped envelope. The outgoing route returns to unity using GT ATT when switching mode or turning Gate OFF, instantly at 0 ms. Hard edges may produce intentional clicks. Long settings can overlap steps. Existing actual-value presets retain their settings, but normalized host automation or MIDI CC positions may map to slightly different Gate times.
 - Right-click the Gate row for pattern commands, including fill, randomise, reset, copy and paste. Gate step colours always follow the Sequencer 1 theme swatch, even while another bank is selected.
 
 #### Targets and display
